@@ -1,0 +1,52 @@
+# Scores — Specification
+
+## Purpose
+
+Attribuer un point au gagnant désigné par l'animateur à la fin de chaque manche et diffuser
+le tableau des scores en continu à tous les clients — sans aucune base de données.
+
+## Requirements
+
+### Requirement: Attribution d'un point par l'animateur
+
+The system SHALL let the host send `{type:"award", playerId}` only while the phase is
+`ended` and only once per round. The player's score SHALL increment by 1 and the attribution
+SHALL be recorded with the round number (history kept in memory for the session).
+
+#### Scenario: L'animateur désigne le gagnant
+
+- **WHEN** round 2 is `ended` and the host sends `{type:"award", playerId:"p3"}`
+- **THEN** p3's score increases by 1 and all clients receive the updated `scoreboard`
+
+#### Scenario: Double attribution sur la même manche
+
+- **WHEN** the host sends `award` twice for the same round
+- **THEN** the second is rejected with `{type:"error", code:"already_awarded"}`
+
+#### Scenario: Attribution hors manche terminée
+
+- **WHEN** the host sends `award` while phase is `active` or `idle`
+- **THEN** the server rejects it with `{type:"error", code:"not_ended"}`
+
+### Requirement: Tableau des scores diffusé en continu
+
+The system SHALL broadcast
+`{type:"scoreboard", scores:[{playerId, name, score, online}]}` sorted by score descending
+then name ascending on every change, and SHALL include it in `welcome.state`.
+
+### Requirement: Reset des scores
+
+The system SHALL let the host send `{type:"resetScores"}` to set all scores to 0 and
+broadcast the new scoreboard.
+
+### Requirement: Persistance optionnelle sans base de données
+
+The system SHALL optionally snapshot players and scores to `data/state.json` (debounced
+1 s after each change, plus on SIGTERM) and SHALL reload it at startup if present and valid.
+If the file is absent or invalid, the server starts empty. No external database is used;
+`data/` is gitignored.
+
+#### Scenario: Redémarrage du serveur
+
+- **WHEN** the app container restarts (déploiement ou crash) with a valid `data/state.json`
+- **THEN** players (with tokens), scores and round number are restored; buzz lists are not

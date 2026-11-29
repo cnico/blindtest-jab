@@ -1,0 +1,35 @@
+# Déploiement conteneurisé (VPS OVH) : app Python (FastAPI/uvicorn) + nginx (TLS + wss).
+# Prérequis : cp .env.example .env et renseigner HOST_CODE ; certificats Let's Encrypt dans ./certs/letsencrypt.
+# Usage : docker compose up -d --build   |  logs : docker compose logs -f app
+services:
+  app:
+    build: .
+    image: blindtest-app:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      PORT: "3000"
+    expose:
+      - "3000"                 # interne au réseau compose, jamais publié sur l'hôte
+    volumes:
+      - ./data:/app/data       # snapshot JSON (persistance sans BDD)
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/healthz')"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+  nginx:
+    image: nginx:alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./public:/usr/share/nginx/html:ro        # full page statique servi par nginx
+      - ./certs/letsencrypt:/etc/letsencrypt:ro  # certificats Let's Encrypt (certbot --webroot)
+    depends_on:
+      app:
+        condition: service_healthy
