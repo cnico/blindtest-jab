@@ -1,0 +1,10 @@
+{
+    "id": "ressources-ia",
+    "version": "1.2.0",
+    "name": "Ressources IA",
+    "description": "CLI OpenSpec et plugins superpowers et ponytail pour OpenCode et, s'il est installé, Claude Code",
+    "dependsOn": {
+        "ghcr.io/devcontainers/features/node:1": { "version": "lts" }
+    },
+    "installsAfter": ["./local-features/opencode", "./local-features/claude-cli"]
+}

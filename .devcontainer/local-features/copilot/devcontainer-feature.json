@@ -1,0 +1,6 @@
+{
+    "id": "copilot",
+    "version": "1.0.0",
+    "name": "GitHub Copilot CLI",
+    "description": "Installe GitHub Copilot CLI pour l'utilisateur distant"
+}

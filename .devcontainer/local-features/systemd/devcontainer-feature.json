@@ -1,0 +1,13 @@
+{
+    "id": "systemd",
+    "version": "1.1.0",
+    "name": "Systemd",
+    "description": "Installe systemd et nettoie les units inadaptées au conteneur. Le PID 1 est assuré par l'ENTRYPOINT du Dockerfile systemd. Sans mode privilégié : systemd a seulement besoin des cgroups en écriture (tmpfs /run et /tmp dans les runArgs des specs).",
+    "mounts": [
+        {
+            "source": "/sys/fs/cgroup",
+            "target": "/sys/fs/cgroup",
+            "type": "bind"
+        }
+    ]
+}

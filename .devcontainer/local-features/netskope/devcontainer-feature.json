@@ -1,0 +1,8 @@
+{
+    "id": "netskope",
+    "version": "1.3.0",
+    "name": "Netskope",
+    "description": "Client Netskope en mode --cli : deps (libnss3, iptables, libpam-systemd) et installeur du conteneur Debian trixie livrés au build, enrôlement au runtime (postAttachCommand). Le tunnel Netskope donne accès à claude.ai. Sans mode privilégié : NET_ADMIN pour iptables et l'interface sta0 (/dev/net/tun dans les runArgs des specs).",
+    "capAdd": ["NET_ADMIN"],
+    "postAttachCommand": "/usr/local/share/netskope/enroll.sh"
+}

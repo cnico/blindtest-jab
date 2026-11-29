@@ -1,0 +1,66 @@
+{
+	"name": "Python",
+	"build": {
+        "dockerfile": "Dockerfile",
+        "target": "systemd",
+		"args": {
+        	"IMAGE_NAME": "mcr.microsoft.com/devcontainers/python",
+        	"VARIANT": "3-3.13-trixie",
+			"USERNAME": "vscode",
+			// Réutilise le Python 3.13 de l'image pour le venv (un seul Python)
+			"UV_PYTHON_PREFERENCE": "only-system",
+			// Pour le build docker du devcontainer
+			"HTTP_PROXY": "http://proxy-cloud.imsa.msanet:8080",
+			"HTTPS_PROXY": "http://proxy-cloud.imsa.msanet:8080",
+			"NO_PROXY": "localhost,127.0.0.1,.msanet"
+		}
+    },
+	// Features to add to the dev container. More info: https://containers.dev/features.
+	"features": {
+		"./local-features/systemd": {},
+		"./local-features/netskope": {},
+		"./local-features/claude-cli": {},
+		"./local-features/mistral-vibe": {},
+		"./local-features/copilot": {},
+		"./local-features/opencode": {},
+		"./local-features/ressources-ia": {}
+	},
+
+	// Port d'un service du conteneur (API…) à joindre depuis WSL : décommenter et adapter.
+	// forwardPorts ne publie que sur Windows ; éviter 8080, intercepté entre WSL et les conteneurs.
+	// "appPort": ["8090:8090"],
+
+	// Sans --privileged : cgroups (feature systemd) et NET_ADMIN (feature netskope) déclarés par les features.
+	// /tmp exécutable : l'installeur Netskope y lance STAgent.run ; /dev/net/tun : interface du tunnel.
+	"runArgs": ["--cgroupns=host", "--tmpfs=/run", "--tmpfs=/run/lock", "--tmpfs=/tmp:rw,exec,nosuid,nodev,mode=1777",
+		"--device=/dev/net/tun", "--add-host=host.docker.internal:host-gateway"],
+	"overrideCommand": false,
+	
+	// Configure tool-specific properties.
+	"customizations": {
+		"vscode": {
+			"extensions": [
+				"ms-python.python",
+				"charliermarsh.ruff"
+			],
+			"settings": {
+				// venv créé par le Dockerfile sur le Python 3.13 de l'image
+				"python.defaultInterpreterPath": "/home/vscode/.venv/bin/python",
+				// Fins de ligne LF : fichiers créés sous Windows (CRLF par défaut) et reformatés par Ruff
+				"files.eol": "\n",
+				"ruff.configuration": { "format": { "line-ending": "lf" } }
+			}
+		}
+	},
+	"remoteEnv": {
+		// vibe/claude/copilot/opencode s'installent dans ~/.local/bin, absent du PATH par défaut de l'image.
+		"PATH": "${containerEnv:PATH}:/home/vscode/.local/bin"
+	},
+	//Configuration proxy cloud et autorité de certification Netskope pour Node, openssl et autres outils linux.
+	"containerEnv": {
+		"NODE_EXTRA_CA_CERTS": "/usr/local/share/ca-certificates/caadmin-netskope-com.crt",
+		"SSL_CERT_FILE": "/usr/local/share/ca-certificates/caadmin-netskope-com.crt",
+		// Email injecté depuis le host (export PROXY_EMAIL=... dans ~/.zshrc ou ~/.bashrc)
+		"PROXY_EMAIL": "${localEnv:PROXY_EMAIL}"
+	}
+}

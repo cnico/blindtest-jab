@@ -1,0 +1,15 @@
+// Configuration OpenCode (→ ~/.config/opencode/opencode.jsonc).
+// L'intégration « mistral » est au catalogue d'OpenCode, pas le modèle GLM 5.3 :
+// on le déclare. Clé à saisir dans le conteneur avec `opencode auth login mistral`
+// (à refaire après chaque rebuild), jamais dans ce fichier.
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "mistral/zai-glm-5-3",
+  "providers": {
+    "mistral": {
+      "models": {
+        "zai-glm-5-3": {}
+      }
+    }
+  }
+}

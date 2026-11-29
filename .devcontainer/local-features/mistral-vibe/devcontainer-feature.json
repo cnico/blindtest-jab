@@ -1,0 +1,11 @@
+{
+    "id": "mistral-vibe",
+    "version": "1.1.0",
+    "name": "Mistral Vibe",
+    "description": "Installe mistral-vibe via uv tool install pour l'utilisateur distant, et l'extension VS Code",
+    "customizations": {
+        "vscode": {
+            "extensions": ["mistralai.mistral-vibe-code"]
+        }
+    }
+}

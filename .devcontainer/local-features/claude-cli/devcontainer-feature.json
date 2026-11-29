@@ -1,0 +1,11 @@
+{
+    "id": "claude-cli",
+    "version": "1.0.0",
+    "name": "Claude Code CLI",
+    "description": "Installe le CLI Claude Code et l'extension VS Code pour l'utilisateur distant. Son utilisation requiert le tunnel Netskope (feature netskope).",
+    "customizations": {
+        "vscode": {
+            "extensions": ["anthropic.claude-code"]
+        }
+    }
+}

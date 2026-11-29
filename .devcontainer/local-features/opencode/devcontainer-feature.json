@@ -1,0 +1,11 @@
+{
+    "id": "opencode",
+    "version": "1.0.0",
+    "name": "OpenCode v2",
+    "description": "Installe OpenCode v2 pour l'utilisateur distant, modèle par défaut GLM 5.3 via l'API Mistral, et l'extension VS Code",
+    "customizations": {
+        "vscode": {
+            "extensions": ["sst-dev.opencode"]
+        }
+    }
+}
