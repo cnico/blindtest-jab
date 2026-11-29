@@ -49,6 +49,14 @@ class EndRoundMessage(BaseModel):
     type: Literal["endRound"]
 
 
+class PauseRoundMessage(BaseModel):
+    type: Literal["pauseRound"]
+
+
+class ResumeRoundMessage(BaseModel):
+    type: Literal["resumeRound"]
+
+
 class ResetRoundMessage(BaseModel):
     type: Literal["resetRound"]
 
@@ -74,6 +82,8 @@ ClientMessage = RootModel[
         | SetExpectedPlayersMessage
         | StartRoundMessage
         | EndRoundMessage
+        | PauseRoundMessage
+        | ResumeRoundMessage
         | ResetRoundMessage
         | AwardMessage
         | ResetScoresMessage
@@ -88,6 +98,8 @@ HOST_ONLY_TYPES = frozenset(
         "setExpectedPlayers",
         "startRound",
         "endRound",
+        "pauseRound",
+        "resumeRound",
         "resetRound",
         "award",
         "resetScores",
@@ -117,6 +129,11 @@ def pong(c: int, s: int) -> dict:
 
 def buzzes_message(lst: list[dict]) -> dict:
     return {"type": "buzzes", "list": lst}
+
+
+def point_awarded(round_no: int, winner: dict) -> dict:
+    """Annonce à tous (joueurs et animateur) du gagnant du point de la manche."""
+    return {"type": "pointAwarded", "round": round_no, **winner}
 
 
 def game_reset() -> dict:

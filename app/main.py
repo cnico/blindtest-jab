@@ -127,7 +127,7 @@ async def lifespan(app: FastAPI):
             snapshot.save(game)  # snapshot aussi à l'arrêt (SIGTERM -> arrêt gracieux)
 
 
-app = FastAPI(title="Blind Test", lifespan=lifespan)
+app = FastAPI(title="Blind Test JAB", lifespan=lifespan)
 
 
 @app.get("/healthz")
@@ -238,12 +238,21 @@ async def handle_host_message(conn: Connection, msg: object) -> None:
         round_msg = game.end_round()
         await manager.broadcast(round_msg)
         await manager.broadcast(protocol.buzzes_message(list(game.buzzes)))
+    elif isinstance(msg, protocol.PauseRoundMessage):
+        await manager.broadcast(game.pause_round())
+    elif isinstance(msg, protocol.ResumeRoundMessage):
+        await manager.broadcast(game.resume_round())
     elif isinstance(msg, protocol.ResetRoundMessage):
         round_msg = game.reset_round()
         await manager.broadcast(round_msg)
         await manager.broadcast(protocol.buzzes_message([]))
     elif isinstance(msg, protocol.AwardMessage):
-        game.award(msg.playerId)
+        round_msg = game.award(msg.playerId)
+        if round_msg is not None:  # point attribué pendant la pause : la manche se termine
+            await manager.broadcast(round_msg)
+            await manager.broadcast(protocol.buzzes_message(list(game.buzzes)))
+        if game.winner is not None:
+            await manager.broadcast(protocol.point_awarded(game.round, game.winner))
         await manager.broadcast(game.scoreboard())
         await manager.broadcast(game.lobby())
         snapshot().schedule(game)

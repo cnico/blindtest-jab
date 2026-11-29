@@ -85,7 +85,8 @@ current round has been awarded, full ordered buzz list, scoreboard and lobby —
 ### Requirement: Messages d'erreur structurés
 
 The system SHALL report all rejected actions as `{type:"error", code, message}` with a stable
-`code` (`bad_message`, `bad_code`, `host_taken`, `name_taken`, `forbidden`,
-`round_in_progress`, `not_active`, `not_ended`, `already_awarded`), without closing the
-connection. Host-only messages (`setExpectedPlayers`, `startRound`, `endRound`, `resetRound`,
+`code` (`bad_message`, `bad_code`, `host_taken`, `name_taken`, `lobby_full`, `below_players`, `forbidden`,
+`round_in_progress`, `round_not_closed`, `not_active`, `not_paused`, `not_ended`, `already_awarded`), without closing the
+connection. Host-only messages (`setExpectedPlayers`, `startRound`, `endRound`, `pauseRound`,
+`resumeRound`, `resetRound`,
 `award`, `resetScores`, `newGame`) sent by a non-host client SHALL be rejected with `forbidden`.

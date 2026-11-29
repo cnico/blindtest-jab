@@ -1,4 +1,4 @@
-# Blind Test — animation en temps réel
+# Blind Test JAB — animation en temps réel
 
 Application web pour animer un blind test musical : un animateur pilote les manches et le
 chrono depuis son navigateur, les joueurs se connectent depuis leur téléphone et appuient
@@ -31,7 +31,9 @@ blindtest-app/
 ├── Dockerfile                 # image python:3.13-slim, non-root, HEALTHCHECK /healthz
 ├── docker-compose.yml         # services app (interne) + nginx (80/443, TLS, wss)
 ├── app/                       # backend : main.py (FastAPI + /ws), game.py, protocol.py, snapshot.py
-├── public/                    # 100 % statique, aucun build : index.html, app.js, net.js, style.css
+├── public/                    # 100 % statique, aucun build :
+│                              #   index.html + player.js/css (joueur), animateur/ + host.js/css (régie),
+│                              #   common.js/css + net.js (partagés)
 ├── data/                      # snapshot JSON optionnel (volume compose, .gitignore)
 ├── certs/                     # certificats Let's Encrypt (volume nginx, .gitignore)
 ├── deploy/nginx.conf          # statique + proxy WebSocket vers app:3000
@@ -45,8 +47,8 @@ uv sync                                   # installe deps + ruff/pytest
 HOST_CODE=1234 uv run uvicorn app.main:app --port 3000
 ```
 
-- Animateur : http://localhost:3000/#/animateur (code `1234`)
-- Joueur : http://localhost:3000/#/joueur
+- Joueur : http://localhost:3000/ (l'adresse à partager aux joueurs)
+- Animateur (régie) : http://localhost:3000/animateur/ (code `1234`)
 
 ## Déployer sur un VPS OVH (conteneurs)
 

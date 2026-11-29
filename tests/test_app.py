@@ -28,7 +28,27 @@ def test_healthz(client):
 def test_static_index_served(client):
     r = client.get("/")
     assert r.status_code == 200
-    assert "Blind Test" in r.text
+    assert "Blind Test JAB" in r.text and "logo-jab.png" in r.text
+    assert "player.js" in r.text  # la racine est la page joueur
+
+
+def test_static_host_page_served(client):
+    r = client.get("/animateur/")
+    assert r.status_code == 200
+    assert "Régie animateur" in r.text and "host.js" in r.text
+    for asset in (
+        "/logo-jab.png",
+        "/favicon.ico",
+        "/favicon-32.png",
+        "/apple-touch-icon.png",
+        "/host.js",
+        "/player.js",
+        "/common.js",
+        "/net.js",
+        "/host.css",
+        "/player.css",
+    ):
+        assert client.get(asset).status_code == 200, asset
 
 
 def test_invalid_json_keeps_connection_open(client):
@@ -175,6 +195,44 @@ def test_set_expected_players(client, host):
         assert err["code"] == "bad_message", bad
 
 
+def test_lobby_full_rejects_new_players_but_not_reconnections(client, host):
+    host.send_json({"type": "setExpectedPlayers", "count": 2})
+    drain_until(host, "lobby")
+    ws1, w1 = join_player(client, "Léa")
+    _ws2, _w2 = join_player(client, "Bob")
+    _ws3, err = join_player(client, "Zoé")
+    assert err["type"] == "error" and err["code"] == "lobby_full"
+    assert len(main.game.players) == 2
+    ws1.close()  # Léa hors ligne : elle garde sa place
+    drain_until(host, "lobby")
+    _ws4, err = join_player(client, "Zoé")
+    assert err["code"] == "lobby_full"
+    _ws5, back = join_player(client, None, token=w1["token"])  # reconnexion toujours acceptée
+    assert back["type"] == "welcome" and back["id"] == w1["id"]
+    # L'animateur ouvre une place : Zoé peut entrer.
+    host.send_json({"type": "setExpectedPlayers", "count": 3})
+    drain_until(host, "lobby")
+    _ws6, ok = join_player(client, "Zoé")
+    assert ok["type"] == "welcome"
+
+
+def test_expected_players_cannot_go_below_registered(client, host):
+    join_player(client, "Léa")
+    join_player(client, "Bob")
+    host.send_json({"type": "setExpectedPlayers", "count": 4})
+    drain_until(host, "lobby")
+    host.send_json({"type": "setExpectedPlayers", "count": 1})  # sous les 2 inscrits
+    err = drain_until(host, "error")[-1]
+    assert err["code"] == "below_players"
+    assert main.game.expected == 4
+    host.send_json({"type": "setExpectedPlayers", "count": 2})  # baisse jusqu'au nombre inscrit
+    assert drain_until(host, "lobby")[-1]["expected"] == 2
+    host.send_json({"type": "setExpectedPlayers", "count": 1})  # partie complète : plus de baisse
+    assert drain_until(host, "error")[-1]["code"] == "below_players"
+    host.send_json({"type": "setExpectedPlayers", "count": 10})  # hausse toujours possible
+    assert drain_until(host, "lobby")[-1]["expected"] == 10
+
+
 # ----- manches / chrono -----------------------------------------------------
 
 
@@ -193,7 +251,11 @@ def test_round_cycle_and_errors(client, host):
     assert rnd["phase"] == "ended" and isinstance(rnd["endedAt"], int)
     host.send_json({"type": "endRound"})  # hors active -> not_active
     assert host.receive_json()["code"] == "not_active"
-    host.send_json({"type": "startRound"})  # accepté depuis ended -> manche 2
+    host.send_json({"type": "startRound"})  # ended sans point ni passe -> refusé
+    assert host.receive_json()["code"] == "round_not_closed"
+    host.send_json({"type": "resetRound"})  # manche passée -> idle
+    drain_until(host, "buzzes")
+    host.send_json({"type": "startRound"})  # accepté -> manche 2
     msgs = drain_until(host, "buzzes")
     rnd = [m for m in msgs if m["type"] == "round"][0]
     assert rnd["phase"] == "active" and rnd["round"] == 2
@@ -292,7 +354,11 @@ def test_award_and_scoreboard(client, host):
     drain_until(host, "buzzes")
     host.send_json({"type": "award", "playerId": "inconnu"})
     assert host.receive_json()["code"] == "bad_message"
-    host.send_json({"type": "startRound"})  # manche 3 active
+    host.send_json({"type": "startRound"})  # aucun point attribué -> refusé
+    assert host.receive_json()["code"] == "round_not_closed"
+    host.send_json({"type": "award", "playerId": w2["id"]})
+    drain_until(host, "lobby")
+    host.send_json({"type": "startRound"})  # point attribué : depuis ended -> manche 3 active
     drain_until(host, "buzzes")
     host.send_json({"type": "award", "playerId": w1["id"]})
     assert host.receive_json()["code"] == "not_ended"
@@ -424,3 +490,89 @@ def test_buzz_ranked_by_reception_time_not_processing_order():
     g.buzz(late, at=1_000)  # traité en premier mais reçu après
     g.buzz(early, at=999)
     assert [b["playerId"] for b in g.buzzes] == [early.id, late.id]
+
+
+# ----- pause ----------------------------------------------------------------
+
+
+def round_msg(ws):
+    return [m for m in drain_until(ws, "round") if m["type"] == "round"][-1]
+
+
+def test_pause_freezes_round_and_resume_shifts_chrono(client, host, monkeypatch):
+    clock = {"t": 1_000_000}
+    monkeypatch.setattr("app.game.now_ms", lambda: clock["t"])
+    ws1, w1 = join_player(client, "Léa")
+    ws2, w2 = join_player(client, "Bob")
+    host.send_json({"type": "startRound"})
+    started = round_msg(host)["startedAt"]
+    clock["t"] += 4_000  # 4 s de manche
+    host.send_json({"type": "pauseRound"})
+    paused = round_msg(host)
+    assert paused["phase"] == "paused" and paused["pausedAt"] - paused["startedAt"] == 4_000
+    assert round_msg(ws2)["phase"] == "active"
+    assert round_msg(ws2)["phase"] == "paused"  # pause diffusée aux joueurs
+    ws2.send_json({"type": "buzz"})  # buzz pendant la pause : ignoré
+    ws2.send_json({"type": "ping", "c": 1})
+    assert drain_until(ws2, "pong")[-1]["type"] == "pong"
+    assert main.game.buzzes == []
+    host.send_json({"type": "startRound"})  # pas de nouvelle manche pendant la pause
+    assert host.receive_json()["code"] == "round_in_progress"
+    clock["t"] += 30_000  # 30 s de pause
+    host.send_json({"type": "resumeRound"})
+    resumed = round_msg(host)
+    assert resumed["phase"] == "active" and resumed["resumed"] is True
+    assert resumed["startedAt"] == started + 30_000  # la pause ne compte pas dans le chrono
+    assert clock["t"] - resumed["startedAt"] == 4_000
+    host.send_json({"type": "resumeRound"})  # plus en pause
+    assert host.receive_json()["code"] == "not_paused"
+
+
+def test_award_during_pause_ends_round(client, host):
+    ws1, w1 = join_player(client, "Léa")
+    drain_until(ws1, "lobby")
+    host.send_json({"type": "startRound"})
+    drain_until(host, "buzzes")
+    ws1.send_json({"type": "buzz"})
+    drain_until(host, "buzz")
+    host.send_json({"type": "pauseRound"})
+    paused = round_msg(host)
+    host.send_json({"type": "award", "playerId": w1["id"]})
+    msgs = drain_until(host, "lobby")
+    ended = [m for m in msgs if m["type"] == "round"][0]
+    assert ended["phase"] == "ended" and ended["endedAt"] == paused["pausedAt"]
+    sb = [m for m in msgs if m["type"] == "scoreboard"][0]
+    assert sb["scores"][0]["score"] == 1
+    host.send_json({"type": "startRound"})  # point attribué -> manche suivante possible
+    assert round_msg(host)["phase"] == "active"
+
+
+def test_skip_during_pause_returns_to_idle(client, host):
+    host.send_json({"type": "startRound"})
+    drain_until(host, "buzzes")
+    host.send_json({"type": "pauseRound"})
+    round_msg(host)
+    host.send_json({"type": "resetRound"})
+    assert round_msg(host)["phase"] == "idle"
+    drain_until(host, "buzzes")
+    host.send_json({"type": "pauseRound"})  # hors manche active
+    assert host.receive_json()["code"] == "not_active"
+
+
+def test_point_awarded_announced_to_all_players(client, host):
+    ws1, w1 = join_player(client, "Léa")
+    ws2, w2 = join_player(client, "Bob")
+    host.send_json({"type": "startRound"})
+    drain_until(host, "buzzes")
+    host.send_json({"type": "endRound"})
+    drain_until(host, "buzzes")
+    host.send_json({"type": "award", "playerId": w1["id"]})
+    expected = {"type": "pointAwarded", "round": 1, "playerId": w1["id"], "name": "Léa"}
+    for ws in (host, ws1, ws2):  # le gagnant, le perdant et la régie
+        assert drain_until(ws, "pointAwarded")[-1] == expected
+    # Un joueur qui (re)arrive retrouve le gagnant dans l'état de la manche.
+    _ws3, w3 = join_player(client, "Zoé")
+    assert w3["state"]["winner"] == {"playerId": w1["id"], "name": "Léa"}
+    host.send_json({"type": "resetRound"})
+    drain_until(host, "buzzes")
+    assert main.game.state()["winner"] is None  # effacé à la manche suivante

@@ -19,6 +19,41 @@ The system SHALL let the host set an expected player count between 1 and 64 via
 - **WHEN** the host sends `{type:"setExpectedPlayers", count:8}`
 - **THEN** all clients receive `{type:"lobby", expected:8, players:[…]}`
 
+### Requirement: Nombre de joueurs limité au nombre attendu
+
+When an expected player count is set (`expected > 0`), the system SHALL reject a **new**
+player (first connection, no known token) with `{type:"error", code:"lobby_full"}` once the
+number of registered players — online or offline, offline players keep their place — reaches
+`expected`. A reconnection with a known token SHALL always be accepted. When `expected` is 0
+(not set), the number of players is not limited.
+
+#### Scenario: Partie complète
+
+- **WHEN** `expected` is 2, "Léa" and "Bob" are registered, and a new client sends `hello` with name "Zoé"
+- **THEN** the client receives `error/lobby_full` and is not added to the lobby
+
+#### Scenario: Reconnexion dans une partie complète
+
+- **WHEN** the game is full and "Léa", offline, reconnects with her token
+- **THEN** she is re-attached normally
+
+### Requirement: Hausse libre, baisse bornée par les inscrits
+
+The host SHALL always be able to raise the expected player count (within 1–64), including
+during a game, which opens new places. The system SHALL reject, with
+`{type:"error", code:"below_players"}`, a count lower than the number of registered players;
+hence when the game is full (registered = expected) the count can no longer be lowered.
+
+#### Scenario: Baisse refusée quand tout le monde est là
+
+- **WHEN** `expected` is 4 and 4 players are registered, and the host sends `setExpectedPlayers` with `count:3`
+- **THEN** the host receives `error/below_players` and `expected` stays 4
+
+#### Scenario: Ouverture d'une place en cours de partie
+
+- **WHEN** the game is full at 4 and the host sends `setExpectedPlayers` with `count:5`
+- **THEN** all clients receive the lobby with `expected:5` and one new player can join
+
 ### Requirement: Connexion d'un joueur avec un nom
 
 The system SHALL accept a player name of 2 to 24 characters (trimmed, non-empty).

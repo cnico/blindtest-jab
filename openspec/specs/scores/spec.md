@@ -10,7 +10,7 @@ le tableau des scores en continu à tous les clients — sans aucune base de don
 ### Requirement: Attribution d'un point par l'animateur
 
 The system SHALL let the host send `{type:"award", playerId}` only while the phase is
-`ended` and only once per round. The player's score SHALL increment by 1 and the attribution
+`ended` (or `paused`, which first ends the round, see `manche-chrono`) and only once per round. The player's score SHALL increment by 1 and the attribution
 SHALL be recorded with the round number (history kept in memory for the session). An
 unknown `playerId` SHALL be rejected with `{type:"error", code:"bad_message"}`.
 
@@ -18,6 +18,19 @@ unknown `playerId` SHALL be rejected with `{type:"error", code:"bad_message"}`.
 
 - **WHEN** round 2 is `ended` and the host sends `{type:"award", playerId:"p3"}`
 - **THEN** p3's score increases by 1 and all clients receive the updated `scoreboard`
+
+### Requirement: Annonce du gagnant du point à tous
+
+On each successful `award`, the system SHALL broadcast to every client (players and host)
+`{type:"pointAwarded", round, playerId, name}`, before the updated `scoreboard`. The current
+round's winner SHALL also be part of the state (`winner: {playerId, name}` or `null`) sent in
+`welcome`, so that a client (re)connecting after the award sees it; it is reset when a new
+round starts or the round is skipped.
+
+#### Scenario: Tous les joueurs apprennent qui a gagné
+
+- **WHEN** the host awards the point of round 1 to « Léa »
+- **THEN** every player, Léa included, receives `{type:"pointAwarded", round:1, playerId, name:"Léa"}`
 
 #### Scenario: Double attribution sur la même manche
 

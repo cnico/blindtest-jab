@@ -63,10 +63,15 @@ blindtest-app/
 │   ├── protocol.py               # modèles/validation des messages JSON (pydantic)
 │   └── snapshot.py               # persistance optionnelle data/state.json (sans BDD)
 ├── public/                       # 100 % statique, aucun build (servi par nginx en prod)
-│   ├── index.html                # page unique, routes #/animateur et #/joueur
-│   ├── app.js                    # client WS, rendu, chrono (vanilla JS, modules ES)
+│   ├── index.html                # page joueur (racine /) : inscription + buzzer plein écran
+│   ├── player.js / player.css    # logique et style joueur (mobile d'abord)
+│   ├── animateur/index.html      # page régie animateur (/animateur/), protégée par HOST_CODE
+│   ├── host.js / host.css        # logique et style régie (tableau de bord desktop/tablette)
+│   ├── common.js / common.css    # partagés : formats, reconnexion, état de jeu, chrono
 │   ├── net.js                    # wrapper WebSocket + estimation d'offset d'horloge serveur
-│   └── style.css
+│   ├── logo-jab.png              # logo JAB 256 px (disque, fond transparent), dérivé de JAB_logo_r1.jpg
+│   ├── favicon.ico / favicon-32.png / apple-touch-icon.png   # icônes dérivées du logo
+│   └── JAB_logo_r1.jpg           # logo source (non référencé par les pages)
 ├── data/                         # snapshot JSON optionnel, monté en volume dans le conteneur (.gitignore)
 ├── certs/                        # certificats Let's Encrypt montés dans nginx (.gitignore)
 ├── deploy/

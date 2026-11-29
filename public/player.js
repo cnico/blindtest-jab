@@ -1,0 +1,223 @@
+// player.js — page joueur (/) : inscription par nom, gros buzzer plein écran.
+
+import { Net } from './net.js';
+import {
+  $, fmtChrono, fmtClock, toast, connectLoop, createGameState, applyServerState,
+  bindGameMessages, elapsed,
+} from './common.js';
+
+const TOKEN_KEY = 'blindtest.token';
+const NAME_KEY = 'blindtest.name';
+
+const net = new Net();
+const state = {
+  ...createGameState(),
+  token: localStorage.getItem(TOKEN_KEY),
+  name: localStorage.getItem(NAME_KEY) || '',
+  buzzed: false, // désactivation locale immédiate, avant confirmation serveur
+};
+
+// ----- écrans --------------------------------------------------------------
+
+function showJoin(message) {
+  $('#join').hidden = false;
+  $('#game').hidden = true;
+  const el = $('#join-msg');
+  el.textContent = message || '';
+  el.hidden = !message;
+  if (state.name) $('#player-name').value = state.name;
+}
+
+function showGame() {
+  $('#join').hidden = true;
+  $('#game').hidden = false;
+  $('#me-name').textContent = state.name;
+}
+
+// ----- rendu ---------------------------------------------------------------
+
+function myBuzz() {
+  return state.buzzes.find((b) => b.playerId === state.id) || null;
+}
+
+function render(event, msg) {
+  if ($('#game').hidden) return;
+  const mine = myBuzz();
+  const buzzed = state.buzzed || !!mine;
+  const rank = mine ? state.buzzes.indexOf(mine) + 1 : null;
+
+  let mode = 'idle';
+  if (state.phase === 'active') mode = buzzed ? 'buzzed' : 'active';
+  else if (state.phase === 'paused') mode = 'paused';
+  else if (state.phase === 'ended') mode = 'ended';
+  document.body.className = `player is-${mode}`;
+
+  $('#round').textContent = state.round > 0 ? String(state.round) : '–';
+
+  const status = $('#status');
+  const label = $('#buzzer-label');
+  if (mode === 'active') {
+    status.textContent = 'À vos buzzers !';
+    label.textContent = 'BUZZ';
+  } else if (mode === 'buzzed') {
+    status.textContent = rank ? `Buzz enregistré — ${ordinal(rank)}` : 'Buzz envoyé…';
+    label.textContent = rank ? ordinal(rank) : '✓';
+  } else if (mode === 'paused') {
+    status.textContent = mine
+      ? `En pause — ton buzz : ${ordinal(rank)}`
+      : state.buzzes.length ? 'En pause — l\'animateur écoute une réponse' : 'Manche en pause';
+    label.textContent = 'PAUSE';
+  } else if (mode === 'ended') {
+    if (state.winner) {
+      status.textContent = state.winner.playerId === state.id
+        ? 'Tu gagnes le point !'
+        : `Point pour ${state.winner.name}`;
+    } else {
+      status.textContent = mine ? `Manche terminée — tu étais ${ordinal(rank)}` : 'Manche terminée';
+    }
+    label.textContent = 'STOP';
+  } else {
+    status.textContent = 'En attente du morceau…';
+    label.textContent = 'Attends…';
+  }
+
+  label.classList.toggle('small', label.textContent.length > 5);
+
+  const buzzer = $('#buzzer');
+  buzzer.disabled = !(state.phase === 'active' && !buzzed && state.role === 'player');
+
+  $('#buzz-info').textContent = mine ? `Ton buzz : ${fmtClock(mine.at)}` : '';
+
+  const me = state.scoreboard.find((s) => s.playerId === state.id);
+  const score = me ? me.score : 0;
+  $('#score').textContent = String(score);
+  if (event === 'pointAwarded') announcePoint(msg);
+
+  renderChrono();
+}
+
+function ordinal(n) {
+  return n === 1 ? '1er' : `${n}e`;
+}
+
+function renderChrono() {
+  const t = elapsed(state, net);
+  $('#chrono').textContent = t == null ? '00:00.000' : fmtChrono(t);
+}
+setInterval(renderChrono, 50);
+
+// Annonce plein écran du gagnant du point, montrée à tous les joueurs.
+let flashTimer = null;
+function announcePoint(msg) {
+  const el = $('#point-flash');
+  const me = msg.playerId === state.id;
+  el.classList.toggle('mine', me);
+  $('#point-flash-title').textContent = me ? '+1 point !' : `Point pour ${msg.name}`;
+  $('#point-flash-sub').textContent = me ? 'Bravo, bonne réponse !' : 'Bonne réponse !';
+  el.hidden = false;
+  if (flashTimer) clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => { el.hidden = true; }, 3500);
+  if (navigator.vibrate) navigator.vibrate([60, 40, 60]);
+}
+
+// ----- messages serveur ----------------------------------------------------
+
+bindGameMessages(net, state, (event, msg) => {
+  // Nouvelle manche ou retour en attente : buzzer réarmé (pas sur pause / reprise).
+  if (event === 'round' && (msg.phase === 'idle' || (msg.phase === 'active' && !msg.resumed))) {
+    state.buzzed = false;
+  }
+  if (event === 'buzz' && msg.playerId === state.id) state.buzzed = true;
+  render(event, msg);
+});
+
+net.on('welcome', (msg) => {
+  if (msg.role !== 'player') return;
+  state.role = 'player';
+  state.id = msg.id;
+  state.token = msg.token;
+  localStorage.setItem(TOKEN_KEY, msg.token);
+  state.name = msg.state.lobby.players.find((p) => p.id === msg.id)?.name || state.name;
+  localStorage.setItem(NAME_KEY, state.name);
+  applyServerState(state, msg.state);
+  state.buzzed = !!myBuzz();
+  showGame();
+  render();
+});
+
+net.on('error', (msg) => {
+  if (msg.code === 'name_taken') {
+    showJoin('Ce nom est déjà pris, choisis-en un autre.');
+    $('#player-name').select();
+    return;
+  }
+  if (msg.code === 'lobby_full') {
+    // Token éventuellement obsolète (serveur redémarré sans snapshot) : on repart du formulaire.
+    localStorage.removeItem(TOKEN_KEY);
+    state.token = null;
+    showJoin(`${msg.message || 'La partie est complète.'} Demande à l'animateur d'ajouter une place.`);
+    return;
+  }
+  if (msg.code === 'bad_message' && !$('#join').hidden) {
+    showJoin(msg.message || 'Nom invalide.');
+    return;
+  }
+  toast(msg.message || msg.code);
+});
+
+net.on('gameReset', () => {
+  // Fin de partie imposée par l'animateur : plus de reconnexion auto avec l'ancien token.
+  localStorage.removeItem(TOKEN_KEY);
+  state.token = null;
+  state.role = null;
+  state.id = null;
+  Object.assign(state, createGameState(), { buzzed: false });
+  document.body.className = 'player is-idle';
+  showJoin("L'animateur a lancé une nouvelle partie");
+});
+
+// ----- actions -------------------------------------------------------------
+
+$('#join-form').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const name = $('#player-name').value.trim();
+  if (name.length < 2 || name.length > 24) {
+    showJoin('Le nom doit faire entre 2 et 24 caractères.');
+    return;
+  }
+  state.name = name;
+  net.send({ type: 'hello', role: 'player', name });
+});
+
+function buzz(ev) {
+  if (ev) ev.preventDefault();
+  if ($('#buzzer').disabled) return;
+  // Envoi immédiat, sans confirmation ni debounce.
+  net.send({ type: 'buzz' });
+  state.buzzed = true;
+  if (navigator.vibrate) navigator.vibrate(40);
+  render();
+}
+// pointerdown : réagit dès le contact (pas d'attente du relâchement comme click).
+$('#buzzer').addEventListener('pointerdown', buzz);
+// Clavier (Espace / Entrée) : accessible et pratique sur ordinateur.
+document.addEventListener('keydown', (ev) => {
+  if ((ev.code === 'Space' || ev.code === 'Enter') && !$('#game').hidden && !ev.repeat) buzz(ev);
+});
+
+// ----- démarrage -----------------------------------------------------------
+
+if (state.token) {
+  showGame(); // reconnexion transparente : pas de formulaire si un token est connu
+  render();
+} else {
+  showJoin();
+}
+
+connectLoop(net, () => {
+  if (state.token) {
+    // Le nom accompagne le token : si le serveur ne le connaît plus (redémarrage sans
+    // snapshot), il traite le hello comme une première connexion avec ce nom.
+    net.send({ type: 'hello', role: 'player', token: state.token, name: state.name || undefined });
+  }
+});

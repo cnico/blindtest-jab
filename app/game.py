@@ -1,4 +1,4 @@
-"""Machine à états de la partie : phases idle -> active -> ended -> (idle | active).
+"""Machine à états de la partie : idle -> active <-> paused -> ended -> (idle | active).
 
 Toute l'horodatation est générée côté serveur (int(time.time() * 1000)) à la réception
 des messages ; aucune horloge client n'est utilisée pour le classement.
@@ -52,12 +52,14 @@ class Game:
     def reset_all(self) -> None:
         """Nouvelle partie : tout est effacé sauf le nombre de joueurs attendus."""
         expected = self.expected
-        self.phase = "idle"  # idle | active | ended
+        self.phase = "idle"  # idle | active | paused | ended
+        self.paused_at: int | None = None  # instant de mise en pause (chrono figé)
         self.round = 0
         self.started_at: int | None = None
         self.ended_at: int | None = None
         self.track: dict | None = None
         self.awarded = False
+        self.winner: dict | None = None  # {playerId, name} du point de la manche courante
         self.buzzes: list[dict] = []  # [{playerId, name, at, seq}] triés par (at, seq)
         self.seq = 0  # compteur monotonique serveur de départage
         self.players: dict[str, Player] = {}
@@ -86,6 +88,12 @@ class Game:
         for p in self.players.values():
             if p.name.casefold() == key:
                 raise GameError("name_taken", f"Le nom « {p.name} » est déjà pris.")
+        # Places limitées au nombre attendu (0 = non défini, pas de limite). Les joueurs
+        # hors ligne gardent leur place ; la reconnexion par token n'est jamais bloquée.
+        if self.expected > 0 and len(self.players) >= self.expected:
+            raise GameError(
+                "lobby_full", f"La partie est complète ({self.expected} joueurs maximum)."
+            )
         player = Player(clean, secrets.token_urlsafe(24))
         self.players[player.id] = player
         self.by_token[player.token] = player.id
@@ -94,6 +102,14 @@ class Game:
     def set_expected(self, count: object) -> None:
         if not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= 64:
             raise GameError("bad_message", "Le nombre de joueurs attendus doit être entre 1 et 64.")
+        # On peut toujours augmenter ; on ne peut pas descendre sous le nombre de joueurs
+        # inscrits (en ligne ou non) : partie complète = plus de baisse possible.
+        if count < len(self.players):
+            raise GameError(
+                "below_players",
+                f"Impossible de descendre sous {len(self.players)} : "
+                f"{len(self.players)} joueurs sont déjà inscrits.",
+            )
         self.expected = count
 
     def new_game(self) -> None:
@@ -102,13 +118,21 @@ class Game:
     # ----- manches ---------------------------------------------------------
 
     def start_round(self, track: dict | None) -> dict:
-        if self.phase == "active":
+        if self.phase in ("active", "paused"):
             raise GameError("round_in_progress", "Une manche est déjà en cours.")
+        if self.phase == "ended" and not self.awarded:
+            # La manche terminée doit être soldée : point attribué ou manche passée.
+            raise GameError(
+                "round_not_closed",
+                "Attribue le point ou passe la manche avant d'en lancer une nouvelle.",
+            )
         self.round += 1
         self.started_at = now_ms()
         self.ended_at = None
+        self.paused_at = None
         self.track = track or None
         self.awarded = False
+        self.winner = None
         self.buzzes = []
         self.phase = "active"
         return {
@@ -119,10 +143,44 @@ class Game:
             "track": self.track,
         }
 
-    def end_round(self) -> dict:
+    def pause_round(self) -> dict:
         if self.phase != "active":
+            raise GameError("not_active", "Aucune manche en cours à mettre en pause.")
+        self.paused_at = now_ms()
+        self.phase = "paused"
+        return {
+            "type": "round",
+            "phase": "paused",
+            "round": self.round,
+            "startedAt": self.started_at,
+            "pausedAt": self.paused_at,
+        }
+
+    def resume_round(self) -> dict:
+        """Annule la pause : le chrono reprend là où il s'était arrêté.
+
+        startedAt est décalé de la durée de la pause, donc `now - startedAt` exclut la pause.
+        """
+        if self.phase != "paused" or self.paused_at is None or self.started_at is None:
+            raise GameError("not_paused", "La manche n'est pas en pause.")
+        self.started_at += now_ms() - self.paused_at
+        self.paused_at = None
+        self.phase = "active"
+        return {
+            "type": "round",
+            "phase": "active",
+            "round": self.round,
+            "startedAt": self.started_at,
+            "track": self.track,
+            "resumed": True,
+        }
+
+    def end_round(self) -> dict:
+        if self.phase not in ("active", "paused"):
             raise GameError("not_active", "Aucune manche en cours à terminer.")
-        self.ended_at = now_ms()
+        # Depuis la pause, la manche se termine à l'instant de la pause (chrono figé).
+        self.ended_at = self.paused_at if self.phase == "paused" else now_ms()
+        self.paused_at = None
         self.phase = "ended"
         return {
             "type": "round",
@@ -133,11 +191,13 @@ class Game:
         }
 
     def reset_round(self) -> dict:
-        if self.phase != "ended":
+        if self.phase not in ("ended", "paused"):
             raise GameError("not_ended", "La manche n'est pas terminée.")
         self.phase = "idle"
         self.buzzes = []
         self.ended_at = None
+        self.paused_at = None
+        self.winner = None
         return {"type": "round", "phase": "idle", "round": self.round}
 
     # ----- buzzer ----------------------------------------------------------
@@ -165,17 +225,24 @@ class Game:
 
     # ----- scores ----------------------------------------------------------
 
-    def award(self, player_id: object) -> None:
-        if self.phase != "ended":
+    def award(self, player_id: object) -> dict | None:
+        """Attribue le point. Depuis la pause, termine d'abord la manche.
+
+        Retourne le message `round` (phase ended) à diffuser si la manche a été terminée ici.
+        """
+        if self.phase not in ("ended", "paused"):
             raise GameError("not_ended", "Le point ne peut être attribué qu'une manche terminée.")
         if self.awarded:
             raise GameError("already_awarded", "Un point a déjà été attribué pour cette manche.")
         if not isinstance(player_id, str) or player_id not in self.players:
             raise GameError("bad_message", "playerId inconnu.")
+        round_msg = self.end_round() if self.phase == "paused" else None
         player = self.players[player_id]
         player.score += 1
         self.awarded = True
+        self.winner = {"playerId": player.id, "name": player.name}
         self.award_history.append({"round": self.round, "playerId": player_id})
+        return round_msg
 
     def reset_scores(self) -> None:
         for p in self.players.values():
@@ -206,8 +273,10 @@ class Game:
             "round": self.round,
             "startedAt": self.started_at,
             "endedAt": self.ended_at,
+            "pausedAt": self.paused_at,
             "track": self.track,
             "awarded": self.awarded,
+            "winner": self.winner,
             "buzzes": list(self.buzzes),
             "scoreboard": self.scoreboard()["scores"],
             "lobby": {k: v for k, v in self.lobby().items() if k != "type"},

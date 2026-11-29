@@ -2,110 +2,76 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Blind Test</title>
-  <link rel="stylesheet" href="style.css">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#14091f">
+  <title>Blind Test JAB — Joueur</title>
+  <link rel="icon" href="favicon.ico" sizes="48x48">
+  <link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <script>
+    // Anciennes URL (#/animateur) : la régie a désormais sa propre page.
+    if (location.hash === '#/animateur') location.replace('animateur/');
+  </script>
+  <link rel="stylesheet" href="common.css">
+  <link rel="stylesheet" href="player.css">
 </head>
-<body>
-  <header class="topbar">
-    <h1>Blind Test</h1>
-    <span id="conn-status" class="badge badge-off">connexion…</span>
-  </header>
+<body class="player is-idle">
+  <!-- Inscription -->
+  <section id="join" class="join">
+    <div class="join-brand">
+      <img class="join-logo" src="logo-jab.png" width="112" height="112" alt="Logo JAB — Judo Aussonne Bushido">
+      <h1>Blind Test JAB</h1>
+      <p>Entre ton nom pour rejoindre la partie.</p>
+    </div>
+    <form id="join-form" class="join-form" novalidate>
+      <p class="join-msg" id="join-msg" hidden></p>
+      <label for="player-name">Ton nom</label>
+      <input id="player-name" type="text" minlength="2" maxlength="24" autocomplete="nickname"
+             autocapitalize="words" enterkeyhint="go" placeholder="2 à 24 caractères" required>
+      <button type="submit">Rejoindre</button>
+    </form>
+    <span id="conn-status" class="conn conn-off join-conn">connexion…</span>
+  </section>
 
-  <main>
-    <!-- Accueil : choix du rôle -->
-    <section id="view-home" class="view">
-      <a class="big-link" href="#/animateur">Animateur</a>
-      <a class="big-link" href="#/joueur">Joueur</a>
-    </section>
-
-    <!-- Animateur -->
-    <section id="view-host" class="view" hidden>
-      <form id="host-login" class="card">
-        <h2>Connexion animateur</h2>
-        <p class="error" id="host-login-error" hidden></p>
-        <label>Code animateur
-          <input id="host-code" type="password" autocomplete="off" placeholder="code">
-        </label>
-        <button type="submit">Se connecter</button>
-      </form>
-
-      <div id="host-panel" hidden>
-        <div class="card">
-          <h2>Lobby</h2>
-          <div class="row">
-            <label>Joueurs attendus (1–64)
-              <input id="expected-input" type="number" min="1" max="64" inputmode="numeric">
-            </label>
-            <button id="expected-btn" type="button">Définir</button>
-          </div>
-          <p id="expected-label" class="muted"></p>
-          <ul id="players-list" class="players"></ul>
-        </div>
-
-        <div class="card">
-          <h2>Manche <span id="host-round">–</span></h2>
-          <div class="row">
-            <label>Titre du morceau <input id="track-title" type="text" placeholder="optionnel"></label>
-            <label>URL <input id="track-url" type="url" placeholder="optionnel"></label>
-          </div>
-          <div class="chrono" id="host-chrono">00:00.000</div>
-          <div class="row wrap">
-            <button id="start-round-btn" type="button" class="primary">Lancer la manche</button>
-            <button id="end-round-btn" type="button">Terminer la manche</button>
-            <button id="skip-round-btn" type="button" hidden>Passer la manche</button>
-            <button id="reset-scores-btn" type="button">Remise à zéro des scores</button>
-          </div>
-          <div class="row wrap">
-            <button id="new-game-btn" type="button" class="danger">Nouvelle partie</button>
-            <div id="new-game-confirm" class="confirm" hidden>
-              <p>Tous les joueurs seront déconnectés et les scores perdus.</p>
-              <button id="new-game-confirm-btn" type="button" class="danger">Confirmer</button>
-              <button id="new-game-cancel-btn" type="button">Annuler</button>
-            </div>
-          </div>
-          <p id="host-track" class="muted"></p>
-        </div>
-
-        <div class="card">
-          <h2>Buzz de la manche</h2>
-          <ol id="buzz-list" class="buzzes"></ol>
-          <p id="buzz-empty" class="muted">Aucun buzz pour le moment.</p>
-        </div>
-
-        <div class="card">
-          <h2>Scores</h2>
-          <table class="scores">
-            <thead><tr><th>Joueur</th><th>Score</th><th>Statut</th></tr></thead>
-            <tbody id="scoreboard-body"></tbody>
-          </table>
-        </div>
+  <!-- Jeu -->
+  <section id="game" class="game" hidden>
+    <header class="game-top">
+      <img class="game-logo" src="logo-jab.png" width="40" height="40" alt="JAB">
+      <div class="me">
+        <span class="me-name" id="me-name"></span>
+        <span class="me-round">Manche <span id="round">–</span></span>
       </div>
-    </section>
-
-    <!-- Joueur -->
-    <section id="view-player" class="view" hidden>
-      <form id="player-login" class="card">
-        <h2>Rejoindre la partie</h2>
-        <p class="error" id="player-login-msg" hidden></p>
-        <label>Votre nom (2–24 caractères)
-          <input id="player-name" type="text" minlength="2" maxlength="24" autocomplete="nickname" required>
-        </label>
-        <button type="submit">Jouer</button>
-      </form>
-
-      <div id="player-panel" class="player-panel" hidden>
-        <p class="player-name" id="player-name-label"></p>
-        <p id="player-status" class="status">En attente du morceau…</p>
-        <div class="chrono" id="player-chrono">00:00.000</div>
-        <p class="muted">Manche <span id="player-round">–</span> — Score : <strong id="player-score">0</strong></p>
-        <button id="buzzer" type="button" class="buzzer" disabled>BUZZER</button>
-        <p id="player-buzz-time" class="muted"></p>
+      <div class="me-score">
+        <span class="me-score-value tabular" id="score">0</span>
+        <span class="me-score-label">pts</span>
       </div>
-    </section>
-  </main>
+    </header>
 
+    <div class="game-status">
+      <p class="status" id="status">En attente du morceau…</p>
+      <p class="chrono tabular" id="chrono">00:00.000</p>
+    </div>
+
+    <div class="buzzer-zone">
+      <button id="buzzer" type="button" class="buzzer" disabled>
+        <span class="buzzer-label" id="buzzer-label">Attends…</span>
+      </button>
+    </div>
+
+    <footer class="game-foot">
+      <span id="buzz-info" class="buzz-info tabular"></span>
+      <span id="conn-status-game" class="conn conn-off">connexion…</span>
+    </footer>
+  </section>
+
+  <div id="point-flash" class="point-flash" role="status" aria-live="assertive" hidden>
+    <div class="point-flash-card">
+      <div class="point-flash-icon" aria-hidden="true">🏆</div>
+      <p class="point-flash-title" id="point-flash-title"></p>
+      <p class="point-flash-sub" id="point-flash-sub"></p>
+    </div>
+  </div>
   <div id="toast" class="toast" hidden></div>
-  <script type="module" src="app.js"></script>
+  <script type="module" src="player.js"></script>
 </body>
 </html>
