@@ -1,0 +1,123 @@
+"""Protocole temps réel : messages JSON texte sur WebSocket /ws, champ `type` obligatoire.
+
+Entrants : modèles pydantic (union discriminée sur `type`). Sortants : dicts construits
+ici, envoyés tels quels par le serveur.
+"""
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field, RootModel
+
+# ----- messages entrants (client -> serveur) -------------------------------
+
+
+class Track(BaseModel):
+    """Métadonnées du morceau (affichage uniquement, jamais de synchro audio)."""
+
+    title: str | None = None
+    url: str | None = None
+
+
+class HelloMessage(BaseModel):
+    type: Literal["hello"]
+    role: Literal["host", "player"]
+    code: str | None = None  # host uniquement (HOST_CODE)
+    name: str | None = None  # player uniquement (ignoré si token reconnu)
+    token: str | None = None  # player uniquement (reconnexion)
+
+
+class PingMessage(BaseModel):
+    type: Literal["ping"]
+    c: int  # horloge client (ms) au moment de l'envoi
+
+
+class BuzzMessage(BaseModel):
+    type: Literal["buzz"]
+
+
+class SetExpectedPlayersMessage(BaseModel):
+    type: Literal["setExpectedPlayers"]
+    count: int = Field(strict=True)  # "8" ou 2.5 -> bad_message, pas de coercion
+
+
+class StartRoundMessage(BaseModel):
+    type: Literal["startRound"]
+    track: Track | None = None
+
+
+class EndRoundMessage(BaseModel):
+    type: Literal["endRound"]
+
+
+class ResetRoundMessage(BaseModel):
+    type: Literal["resetRound"]
+
+
+class AwardMessage(BaseModel):
+    type: Literal["award"]
+    playerId: str
+
+
+class ResetScoresMessage(BaseModel):
+    type: Literal["resetScores"]
+
+
+class NewGameMessage(BaseModel):
+    type: Literal["newGame"]
+
+
+ClientMessage = RootModel[
+    Annotated[
+        HelloMessage
+        | PingMessage
+        | BuzzMessage
+        | SetExpectedPlayersMessage
+        | StartRoundMessage
+        | EndRoundMessage
+        | ResetRoundMessage
+        | AwardMessage
+        | ResetScoresMessage
+        | NewGameMessage,
+        Field(discriminator="type"),
+    ]
+]
+
+# Messages réservés à l'animateur : un non-host reçoit {type:"error", code:"forbidden"}.
+HOST_ONLY_TYPES = frozenset(
+    {
+        "setExpectedPlayers",
+        "startRound",
+        "endRound",
+        "resetRound",
+        "award",
+        "resetScores",
+        "newGame",
+    }
+)
+
+# ----- messages sortants (serveur -> client) --------------------------------
+
+
+def welcome(role: str, state: dict, player_id: str | None = None, token: str | None = None) -> dict:
+    msg = {"type": "welcome", "role": role, "state": state}
+    if player_id is not None:
+        msg["id"] = player_id
+    if token is not None:
+        msg["token"] = token
+    return msg
+
+
+def error(code: str, message: str) -> dict:
+    return {"type": "error", "code": code, "message": message}
+
+
+def pong(c: int, s: int) -> dict:
+    return {"type": "pong", "c": c, "s": s}
+
+
+def buzzes_message(lst: list[dict]) -> dict:
+    return {"type": "buzzes", "list": lst}
+
+
+def game_reset() -> dict:
+    return {"type": "gameReset"}

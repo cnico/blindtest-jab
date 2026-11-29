@@ -24,5 +24,6 @@ RUN useradd --create-home appuser \
 USER appuser
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=3s --retries=3 --start-period=5s \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/healthz')" || exit 1
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "3000"]
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${PORT:-3000}/healthz')" || exit 1
+# Forme shell : ${PORT:-3000} est honoré (PORT=3000 dans docker-compose.yml).
+CMD uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-3000}

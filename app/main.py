@@ -1,0 +1,282 @@
+"""Backend FastAPI : endpoint WebSocket /ws, healthcheck GET /healthz, statique public/ (dev).
+
+Config par variables d'environnement : PORT (défaut 3000, honoré par le CMD shell du
+Dockerfile) et HOST_CODE (code d'accès animateur ; non défini = accès ouvert, dev only).
+"""
+
+import asyncio
+import contextlib
+import json
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.staticfiles import StaticFiles
+from pydantic import ValidationError
+
+from . import protocol
+from .game import Game, GameError, now_ms
+from .snapshot import Snapshot
+
+HEARTBEAT_INTERVAL_S = 15  # ping toutes les 15 s
+HEARTBEAT_TIMEOUT_MS = 45_000  # déconnecté après 45 s sans aucune trame
+
+
+def host_code() -> str | None:
+    """HOST_CODE configuré ; None = accès animateur ouvert (développement uniquement)."""
+    return os.environ.get("HOST_CODE") or None
+
+
+game = Game()
+
+
+class Connection:
+    def __init__(self, ws: WebSocket):
+        self.ws = ws
+        self.role: str | None = None  # None | "host" | "player"
+        self.player_id: str | None = None
+        self.last_seen = now_ms()
+
+
+class ConnectionManager:
+    def __init__(self) -> None:
+        self.connections: set[Connection] = set()
+        self.host: Connection | None = None
+        self.lock = asyncio.Lock()
+
+    def add(self, conn: Connection) -> None:
+        self.connections.add(conn)
+
+    def remove(self, conn: Connection) -> None:
+        self.connections.discard(conn)
+        if self.host is conn:
+            self.host = None
+
+    async def send_to(self, conn: Connection, message: dict) -> None:
+        await conn.ws.send_text(json.dumps(message, ensure_ascii=False))
+
+    async def broadcast(self, message: dict, exclude: Connection | None = None) -> None:
+        payload = json.dumps(message, ensure_ascii=False)
+        for conn in list(self.connections):
+            if conn is exclude:
+                continue
+            try:
+                await conn.ws.send_text(payload)
+            except Exception:
+                self.remove(conn)
+
+    async def broadcast_players(self, message: dict) -> None:
+        payload = json.dumps(message, ensure_ascii=False)
+        for conn in list(self.connections):
+            if conn.role == "player":
+                try:
+                    await conn.ws.send_text(payload)
+                except Exception:
+                    self.remove(conn)
+
+    async def close_players(self) -> None:
+        for conn in list(self.connections):
+            if conn.role == "player":
+                with contextlib.suppress(Exception):
+                    await conn.ws.send_text(json.dumps(protocol.game_reset(), ensure_ascii=False))
+                with contextlib.suppress(Exception):
+                    await conn.ws.close()
+                self.remove(conn)
+                player = game.players.get(conn.player_id or "")
+                if player is not None:
+                    player.online = False
+
+
+manager = ConnectionManager()
+
+
+async def heartbeat_loop() -> None:
+    """Ping toutes les 15 s ; une connexion sans aucune trame depuis 45 s est coupée.
+
+    Le ping est envoyé au niveau protocole WebSocket lorsque le serveur ASGI le permet ;
+    uvicorn envoie de toute façon ses propres pings (ws_ping_interval) et ferme les
+    connexions dont le pong ne revient pas. Le sweep à 45 s couvre les sockets
+    half-ouvertes. Les clients envoient aussi un ping JSON régulier (synchro horloge).
+    """
+    ping_supported = True
+    while True:
+        await asyncio.sleep(HEARTBEAT_INTERVAL_S)
+        now = now_ms()
+        for conn in list(manager.connections):
+            if ping_supported:
+                try:
+                    await conn.ws.send({"type": "websocket.ping"})
+                    conn.last_seen = now
+                    continue
+                except Exception:
+                    ping_supported = False
+            if now - conn.last_seen > HEARTBEAT_TIMEOUT_MS:
+                manager.remove(conn)
+                await on_disconnect(conn)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    snapshot = Snapshot(os.environ.get("SNAPSHOT_PATH", "data/state.json"))
+    snapshot.load_into(game)
+    app.state.snapshot = snapshot
+    task = asyncio.create_task(heartbeat_loop())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with contextlib.suppress(Exception):
+            snapshot.save(game)  # snapshot aussi à l'arrêt (SIGTERM -> arrêt gracieux)
+
+
+app = FastAPI(title="Blind Test", lifespan=lifespan)
+
+
+@app.get("/healthz")
+async def healthz() -> dict:
+    return {"status": "ok"}
+
+
+def snapshot() -> Snapshot:
+    return app.state.snapshot
+
+
+async def on_disconnect(conn: Connection) -> None:
+    """Joueur parti : offline dans le lobby (score conservé) ; host parti : rôle libéré."""
+    manager.remove(conn)
+    if conn.role == "player" and conn.player_id in game.players:
+        game.players[conn.player_id].online = False
+        await manager.broadcast(game.lobby())
+        snapshot().schedule(game)
+    elif conn.role == "host":
+        manager.host = None
+
+
+async def handle_hello(conn: Connection, msg: protocol.HelloMessage) -> None:
+    if msg.role == "host":
+        code = host_code()
+        if code is not None and msg.code != code:
+            await manager.send_to(conn, protocol.error("bad_code", "Code animateur incorrect."))
+            return
+        if manager.host is not None and manager.host is not conn:
+            err = protocol.error("host_taken", "Un animateur est déjà connecté.")
+            await manager.send_to(conn, err)
+            return
+        conn.role = "host"
+        manager.host = conn
+        await manager.send_to(conn, protocol.welcome("host", game.state()))
+        return
+
+    # role == "player"
+    try:
+        player, _reconnected = game.hello_player(msg.name, msg.token)
+    except GameError as exc:
+        await manager.send_to(conn, protocol.error(exc.code, exc.message))
+        return
+    conn.role = "player"
+    conn.player_id = player.id
+    await manager.send_to(
+        conn, protocol.welcome("player", game.state(), player_id=player.id, token=player.token)
+    )
+    await manager.broadcast(game.lobby())
+    snapshot().schedule(game)
+
+
+async def handle_message(conn: Connection, raw: str) -> None:
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        data = None
+    if not isinstance(data, dict) or "type" not in data:
+        err = protocol.error("bad_message", "Trame JSON invalide ou sans champ type.")
+        await manager.send_to(conn, err)
+        return
+    try:
+        msg = protocol.ClientMessage.model_validate(data).root
+    except ValidationError:
+        await manager.send_to(conn, protocol.error("bad_message", "Message invalide."))
+        return
+
+    async with manager.lock:
+        if isinstance(msg, protocol.HelloMessage):
+            await handle_hello(conn, msg)
+            return
+        if isinstance(msg, protocol.PingMessage):
+            await manager.send_to(conn, protocol.pong(msg.c, now_ms()))
+            return
+        if isinstance(msg, protocol.BuzzMessage):
+            # Buzz hors manche active ou doublon : ignoré sans erreur.
+            if conn.role == "player" and conn.player_id in game.players:
+                buzz = game.buzz(game.players[conn.player_id])
+                if buzz is not None:
+                    await manager.broadcast(buzz)
+            return
+        if msg.type in protocol.HOST_ONLY_TYPES:
+            if conn.role != "host":
+                await manager.send_to(conn, protocol.error("forbidden", "Réservé à l'animateur."))
+                return
+            try:
+                await handle_host_message(conn, msg)
+            except GameError as exc:
+                await manager.send_to(conn, protocol.error(exc.code, exc.message))
+
+
+async def handle_host_message(conn: Connection, msg: object) -> None:
+    if isinstance(msg, protocol.SetExpectedPlayersMessage):
+        game.set_expected(msg.count)
+        await manager.broadcast(game.lobby())
+        snapshot().schedule(game)
+    elif isinstance(msg, protocol.StartRoundMessage):
+        round_msg = game.start_round(msg.track.model_dump() if msg.track else None)
+        await manager.broadcast(round_msg)
+        await manager.broadcast(protocol.buzzes_message(game.buzzes_sorted()))
+        snapshot().schedule(game)
+    elif isinstance(msg, protocol.EndRoundMessage):
+        round_msg = game.end_round()
+        await manager.broadcast(round_msg)
+        await manager.broadcast(protocol.buzzes_message(game.buzzes_sorted()))
+    elif isinstance(msg, protocol.ResetRoundMessage):
+        round_msg = game.reset_round()
+        await manager.broadcast(round_msg)
+        await manager.broadcast(protocol.buzzes_message([]))
+    elif isinstance(msg, protocol.AwardMessage):
+        game.award(msg.playerId)
+        await manager.broadcast(game.scoreboard())
+        await manager.broadcast(game.lobby())
+        snapshot().schedule(game)
+    elif isinstance(msg, protocol.ResetScoresMessage):
+        game.reset_scores()
+        await manager.broadcast(game.scoreboard())
+        await manager.broadcast(game.lobby())
+        snapshot().schedule(game)
+    elif isinstance(msg, protocol.NewGameMessage):
+        game.new_game()
+        await manager.close_players()  # gameReset + fermeture des connexions joueurs
+        await manager.broadcast({"type": "round", "phase": "idle", "round": 0})
+        await manager.broadcast(game.lobby())
+        await manager.broadcast(game.scoreboard())
+        snapshot().save(game)  # le snapshot est écrasé immédiatement
+
+
+@app.websocket("/ws")
+async def ws_endpoint(ws: WebSocket) -> None:
+    await ws.accept()
+    conn = Connection(ws)
+    manager.add(conn)
+    try:
+        while True:
+            raw = await ws.receive_text()
+            conn.last_seen = now_ms()
+            await handle_message(conn, raw)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        await on_disconnect(conn)
+
+
+# En développement local, l'app sert aussi la full page statique public/ (en production,
+# c'est nginx qui la sert et ne proxifie que /ws vers ce conteneur).
+public_dir = Path(__file__).resolve().parent.parent / "public"
+if public_dir.is_dir():
+    app.mount("/", StaticFiles(directory=public_dir, html=True), name="static")

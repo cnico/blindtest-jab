@@ -1,0 +1,387 @@
+"""Tests du protocole WebSocket /ws et de la machine de jeu (specs OpenSpec v2)."""
+
+import json
+
+import pytest
+from starlette.websockets import WebSocketDisconnect
+
+from app import main
+from app.game import Game
+from app.snapshot import Snapshot
+from tests.conftest import drain_until, join_player, open_ws
+
+
+def hello_host(ws, code="1234"):
+    ws.send_json({"type": "hello", "role": "host", "code": code})
+    return ws.receive_json()
+
+
+# ----- transport / erreurs -------------------------------------------------
+
+
+def test_healthz(client):
+    r = client.get("/healthz")
+    assert r.status_code == 200
+    assert r.json() == {"status": "ok"}
+
+
+def test_static_index_served(client):
+    r = client.get("/")
+    assert r.status_code == 200
+    assert "Blind Test" in r.text
+
+
+def test_invalid_json_keeps_connection_open(client):
+    ws = open_ws(client)
+    ws.send_text("pas du json")
+    msg = ws.receive_json()
+    assert msg == {"type": "error", "code": "bad_message", "message": msg["message"]}
+    ws.send_json({"role": "player"})  # sans champ type
+    assert ws.receive_json()["code"] == "bad_message"
+    ws.send_json({"type": "ping", "c": 42})
+    pong = ws.receive_json()
+    assert pong["type"] == "pong" and pong["c"] == 42 and isinstance(pong["s"], int)
+
+
+def test_ping_pong(client):
+    ws = open_ws(client)
+    ws.send_json({"type": "ping", "c": 123456})
+    msg = ws.receive_json()
+    assert msg["type"] == "pong"
+    assert msg["c"] == 123456
+    assert msg["s"] != 123456  # horloge serveur, pas un écho
+
+
+# ----- lobby / hello --------------------------------------------------------
+
+
+def test_player_first_connection(client):
+    ws, welcome = join_player(client, "Léa")
+    assert welcome["type"] == "welcome"
+    assert welcome["role"] == "player"
+    assert welcome["id"] and welcome["token"]
+    assert welcome["state"]["phase"] == "idle"
+    lobby = ws.receive_json()  # lobby diffusé à tous
+    assert lobby["type"] == "lobby"
+    assert lobby["players"][0]["name"] == "Léa"
+    assert lobby["players"][0]["online"] is True
+
+
+def test_name_bounds_rejected(client):
+    for bad in ("a", "x" * 25, "   ", None):
+        ws = open_ws(client)
+        msg = {"type": "hello", "role": "player"}
+        if bad is not None:
+            msg["name"] = bad
+        ws.send_json(msg)
+        err = ws.receive_json()
+        assert err["type"] == "error" and err["code"] == "bad_message", bad
+
+
+def test_name_taken_case_insensitive_online_and_offline(client):
+    ws1, _ = join_player(client, "Léa")
+    drain_until(ws1, "lobby")
+    ws2 = open_ws(client)  # même nom, casse différente, joueur en ligne
+    ws2.send_json({"type": "hello", "role": "player", "name": "léa"})
+    assert ws2.receive_json()["code"] == "name_taken"
+    ws1.close()  # Léa hors ligne : son nom reste pris
+    ws3 = open_ws(client)
+    ws3.send_json({"type": "hello", "role": "player", "name": "LÉA"})
+    assert ws3.receive_json()["code"] == "name_taken"
+
+
+def test_token_reconnect_ignores_name_and_keeps_score(client, host):
+    ws1, w1 = join_player(client, "Léa")
+    drain_until(ws1, "lobby")
+    token = w1["token"]
+    host.send_json({"type": "startRound"})
+    drain_until(host, "buzzes")
+    host.send_json({"type": "endRound"})
+    drain_until(host, "buzzes")
+    host.send_json({"type": "award", "playerId": w1["id"]})
+    drain_until(host, "lobby")  # scoreboard puis lobby
+    ws1.close()
+
+    ws2 = open_ws(client)
+    ws2.send_json({"type": "hello", "role": "player", "token": token, "name": "Zoé"})
+    welcome = ws2.receive_json()
+    assert welcome["type"] == "welcome"
+    assert welcome["id"] == w1["id"]  # même id
+    assert welcome["token"] == token
+    lobby = drain_until(ws2, "lobby")[-1]
+    me = [p for p in lobby["players"] if p["id"] == w1["id"]][0]
+    assert me["name"] == "Léa"  # nom figé, « Zoé » ignoré
+    assert me["score"] == 1  # score conservé
+    assert me["online"] is True
+
+
+def test_unknown_token_treated_as_first_connection(client):
+    ws = open_ws(client)
+    ws.send_json({"type": "hello", "role": "player", "token": "inconnu", "name": "Bob"})
+    msg = ws.receive_json()
+    assert msg["type"] == "welcome"
+    assert msg["token"] != "inconnu"
+
+
+def test_host_code_and_single_host(client):
+    ws_bad = open_ws(client)
+    assert hello_host(ws_bad, "0000")["code"] == "bad_code"
+    ws_host = open_ws(client)
+    msg = hello_host(ws_host)
+    assert msg["type"] == "welcome" and msg["role"] == "host"
+    ws2 = open_ws(client)
+    assert hello_host(ws2)["code"] == "host_taken"
+
+
+def test_host_role_released_on_disconnect(client):
+    ws1 = open_ws(client)
+    assert hello_host(ws1)["type"] == "welcome"
+    ws1.close()
+    ws2 = open_ws(client)
+    assert hello_host(ws2)["type"] == "welcome"
+
+
+def test_host_open_when_no_host_code(client, monkeypatch):
+    monkeypatch.delenv("HOST_CODE", raising=False)
+    ws = open_ws(client)
+    msg = hello_host(ws, code="n'importe-quoi")
+    assert msg["type"] == "welcome" and msg["role"] == "host"
+
+
+def test_host_only_messages_forbidden_for_players(client):
+    ws, _ = join_player(client, "Léa")
+    drain_until(ws, "lobby")
+    for m in (
+        {"type": "setExpectedPlayers", "count": 4},
+        {"type": "startRound"},
+        {"type": "endRound"},
+        {"type": "resetRound"},
+        {"type": "award", "playerId": "x"},
+        {"type": "resetScores"},
+        {"type": "newGame"},
+    ):
+        ws.send_json(m)
+        err = ws.receive_json()
+        assert err == {"type": "error", "code": "forbidden", "message": err["message"]}, m
+
+
+def test_set_expected_players(client, host):
+    host.send_json({"type": "setExpectedPlayers", "count": 8})
+    lobby = drain_until(host, "lobby")[-1]
+    assert lobby["expected"] == 8
+    for bad in (0, 65, -1, "8", 2.5, None):
+        host.send_json({"type": "setExpectedPlayers", "count": bad})
+        err = host.receive_json()
+        assert err["code"] == "bad_message", bad
+
+
+# ----- manches / chrono -----------------------------------------------------
+
+
+def test_round_cycle_and_errors(client, host):
+    host.send_json({"type": "startRound", "track": {"title": "Daft Punk — One More Time"}})
+    msgs = drain_until(host, "buzzes")
+    rnd = [m for m in msgs if m["type"] == "round"][0]
+    assert rnd["phase"] == "active" and rnd["round"] == 1
+    assert isinstance(rnd["startedAt"], int)
+    assert rnd["track"] == {"title": "Daft Punk — One More Time", "url": None}
+    host.send_json({"type": "startRound"})  # pendant active -> round_in_progress
+    assert host.receive_json()["code"] == "round_in_progress"
+    host.send_json({"type": "endRound"})
+    msgs = drain_until(host, "buzzes")
+    rnd = [m for m in msgs if m["type"] == "round"][0]
+    assert rnd["phase"] == "ended" and isinstance(rnd["endedAt"], int)
+    host.send_json({"type": "endRound"})  # hors active -> not_active
+    assert host.receive_json()["code"] == "not_active"
+    host.send_json({"type": "startRound"})  # accepté depuis ended -> manche 2
+    msgs = drain_until(host, "buzzes")
+    rnd = [m for m in msgs if m["type"] == "round"][0]
+    assert rnd["phase"] == "active" and rnd["round"] == 2
+    host.send_json({"type": "resetRound"})  # hors ended -> not_ended
+    assert host.receive_json()["code"] == "not_ended"
+    host.send_json({"type": "endRound"})
+    drain_until(host, "buzzes")
+    host.send_json({"type": "resetRound"})  # depuis ended -> idle, compteur conservé
+    msgs = drain_until(host, "buzzes")
+    rnd = [m for m in msgs if m["type"] == "round"][0]
+    assert rnd["phase"] == "idle" and rnd["round"] == 2
+
+
+# ----- buzzer ---------------------------------------------------------------
+
+
+def test_buzz_order_one_per_player_and_silent_outside_active(client, host):
+    ws1, w1 = join_player(client, "Léa")
+    ws2, w2 = join_player(client, "Bob")
+    drain_until(ws1, "lobby")
+    drain_until(ws2, "lobby")
+    ws1.send_json({"type": "buzz"})  # hors manche active : ignoré sans erreur
+    ws1.send_json({"type": "ping", "c": 1})
+    seen = drain_until(ws1, "pong")
+    assert all(m["type"] != "buzz" for m in seen)
+
+    host.send_json({"type": "startRound"})
+    drain_until(host, "buzzes")
+    ws1.send_json({"type": "buzz"})
+    b1 = drain_until(ws1, "buzz")[-1]
+    assert b1["playerId"] == w1["id"] and b1["name"] == "Léa"
+    assert isinstance(b1["at"], int) and isinstance(b1["seq"], int)
+    ws1.send_json({"type": "buzz"})  # double appui : ignoré silencieusement
+    ws2.send_json({"type": "buzz"})
+    ws2.send_json({"type": "ping", "c": 2})
+    seen = drain_until(ws2, "pong")
+    buzzes = [m for m in seen if m["type"] == "buzz"]
+    assert len([b for b in buzzes if b["playerId"] == w1["id"]]) == 1
+    assert len([b for b in buzzes if b["playerId"] == w2["id"]]) == 1
+
+    host.send_json({"type": "endRound"})  # liste complète triée par (at, seq)
+    msgs = drain_until(host, "buzzes")
+    bz = [m for m in msgs if m["type"] == "buzzes"][-1]
+    assert [b["playerId"] for b in bz["list"]] == [w1["id"], w2["id"]]
+    assert bz["list"] == sorted(bz["list"], key=lambda b: (b["at"], b["seq"]))
+    ws1.send_json({"type": "buzz"})  # en phase ended : ignoré sans erreur
+    ws1.send_json({"type": "ping", "c": 3})
+    seen = drain_until(ws1, "pong")
+    assert all(not (m["type"] == "buzz" and m["playerId"] == w1["id"]) for m in seen)
+
+
+def test_welcome_state_complete_mid_game(client, host):
+    ws1, _ = join_player(client, "Léa")
+    drain_until(ws1, "lobby")
+    host.send_json({"type": "startRound", "track": {"title": "T"}})
+    drain_until(host, "buzzes")
+    ws1.send_json({"type": "buzz"})
+    drain_until(ws1, "buzz")
+    ws2, welcome = join_player(client, "Bob")  # rejoint en pleine manche
+    st = welcome["state"]
+    assert st["phase"] == "active"
+    assert st["round"] == 1
+    assert isinstance(st["startedAt"], int)
+    assert st["endedAt"] is None
+    assert st["track"] == {"title": "T", "url": None}
+    assert st["awarded"] is False
+    assert len(st["buzzes"]) == 1 and st["buzzes"][0]["name"] == "Léa"
+    assert st["lobby"]["players"][0]["name"] == "Léa"
+    assert isinstance(st["scoreboard"], list)
+
+
+# ----- scores ---------------------------------------------------------------
+
+
+def test_award_and_scoreboard(client, host):
+    ws1, w1 = join_player(client, "Zorro")
+    ws2, w2 = join_player(client, "Anna")
+    drain_until(ws1, "lobby")
+    host.send_json({"type": "startRound"})
+    drain_until(host, "buzzes")
+    host.send_json({"type": "endRound"})
+    drain_until(host, "buzzes")
+    host.send_json({"type": "award", "playerId": w1["id"]})
+    msgs = drain_until(host, "lobby")
+    sb = [m for m in msgs if m["type"] == "scoreboard"][0]
+    scores = {s["playerId"]: s["score"] for s in sb["scores"]}
+    assert scores[w1["id"]] == 1 and scores[w2["id"]] == 0
+    assert sb["scores"][0]["playerId"] == w1["id"]  # tri score desc puis nom asc
+    host.send_json({"type": "award", "playerId": w2["id"]})
+    assert host.receive_json()["code"] == "already_awarded"
+    host.send_json({"type": "resetRound"})
+    drain_until(host, "buzzes")
+    host.send_json({"type": "startRound"})
+    drain_until(host, "buzzes")
+    host.send_json({"type": "endRound"})
+    drain_until(host, "buzzes")
+    host.send_json({"type": "award", "playerId": "inconnu"})
+    assert host.receive_json()["code"] == "bad_message"
+    host.send_json({"type": "startRound"})  # manche 3 active
+    drain_until(host, "buzzes")
+    host.send_json({"type": "award", "playerId": w1["id"]})
+    assert host.receive_json()["code"] == "not_ended"
+
+
+def test_reset_scores(client, host):
+    ws1, w1 = join_player(client, "Léa")
+    drain_until(ws1, "lobby")
+    host.send_json({"type": "startRound"})
+    drain_until(host, "buzzes")
+    host.send_json({"type": "endRound"})
+    drain_until(host, "buzzes")
+    host.send_json({"type": "award", "playerId": w1["id"]})
+    drain_until(host, "lobby")
+    host.send_json({"type": "resetScores"})
+    msgs = drain_until(host, "lobby")
+    sb = [m for m in msgs if m["type"] == "scoreboard"][0]
+    assert all(s["score"] == 0 for s in sb["scores"])
+
+
+# ----- nouvelle partie ------------------------------------------------------
+
+
+def test_new_game_resets_everything_and_disconnects_players(client, host):
+    ws1, w1 = join_player(client, "Léa")
+    ws2, w2 = join_player(client, "Bob")
+    drain_until(ws1, "lobby")
+    host.send_json({"type": "setExpectedPlayers", "count": 6})
+    drain_until(host, "lobby")
+    host.send_json({"type": "newGame"})
+    msgs = drain_until(host, "scoreboard")
+    lobby = [m for m in msgs if m["type"] == "lobby"][-1]
+    assert lobby["players"] == [] and lobby["expected"] == 6  # expected conservé
+    sb = [m for m in msgs if m["type"] == "scoreboard"][0]
+    assert sb["scores"] == []
+    rnd = [m for m in msgs if m["type"] == "round"][0]
+    assert rnd["phase"] == "idle" and rnd["round"] == 0
+    for ws in (ws1, ws2):  # gameReset puis déconnexion
+        assert drain_until(ws, "gameReset")[-1]["type"] == "gameReset"
+        with pytest.raises(WebSocketDisconnect):
+            ws.receive_json()
+    ws3 = open_ws(client)  # les anciens tokens ne sont plus reconnus
+    ws3.send_json({"type": "hello", "role": "player", "token": w1["token"], "name": "Léa"})
+    welcome = ws3.receive_json()
+    assert welcome["type"] == "welcome"
+    assert welcome["id"] != w1["id"] and welcome["token"] != w1["token"]
+
+
+# ----- snapshot -------------------------------------------------------------
+
+
+def test_snapshot_roundtrip_and_invalid(tmp_path):
+    g = Game()
+    p, _ = g.hello_player("Léa", None)
+    g.set_expected(8)
+    g.start_round({"title": "T"})
+    g.buzz(p)
+    g.end_round()
+    g.award(p.id)
+
+    path = tmp_path / "state.json"
+    Snapshot(path).save(g)
+
+    g2 = Game()
+    Snapshot(path).load_into(g2)
+    assert g2.round == 1
+    assert g2.expected == 8
+    assert g2.players[p.id].token == p.token
+    assert g2.players[p.id].score == 1
+    assert g2.players[p.id].online is False  # tous offline au redémarrage
+    assert g2.phase == "idle"  # la phase repart à idle
+    assert g2.buzzes == []  # les buzz ne sont pas restaurés
+
+    bad = tmp_path / "bad.json"  # fichier invalide -> démarrage vide
+    bad.write_text("{ pas du json", encoding="utf-8")
+    g3 = Game()
+    g3.hello_player("Bob", None)
+    Snapshot(bad).load_into(g3)
+    assert g3.players == {} and g3.round == 0
+
+
+def test_snapshot_written_by_app_on_changes(client, host, tmp_path, monkeypatch):
+    monkeypatch.setenv("SNAPSHOT_PATH", str(tmp_path / "state.json"))
+    ws, w = join_player(client, "Léa")
+    drain_until(ws, "lobby")
+    host.send_json({"type": "startRound"})
+    drain_until(host, "buzzes")
+    main.app.state.snapshot.save(main.game)
+    data = json.loads((tmp_path / "state.json").read_text(encoding="utf-8"))
+    assert data["round"] == 1
+    assert data["players"][0]["name"] == "Léa"
+    assert data["players"][0]["token"] == w["token"]
