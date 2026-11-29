@@ -5,7 +5,8 @@
 
 FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim AS builder
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
-WORKDIR /build
+# Même chemin que l'image finale : uv écrit des shebangs absolus dans .venv/bin.
+WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-install-project
@@ -15,7 +16,7 @@ WORKDIR /app
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PATH="/app/.venv/bin:$PATH"
-COPY --from=builder /build/.venv /app/.venv
+COPY --from=builder /app/.venv /app/.venv
 COPY app ./app
 COPY public ./public
 RUN useradd --create-home appuser \
@@ -25,5 +26,7 @@ USER appuser
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=3s --retries=3 --start-period=5s \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${PORT:-3000}/healthz')" || exit 1
-# Forme shell : ${PORT:-3000} est honoré (PORT=3000 dans docker-compose.yml).
-CMD uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-3000}
+# Forme shell : ${PORT:-3000} est honoré (PORT=3000 dans docker-compose.yml) ; exec pour
+# que uvicorn reçoive SIGTERM (snapshot à l'arrêt). Ping WebSocket protocole toutes les 15 s.
+CMD exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-3000} \
+    --ws-ping-interval 15 --ws-ping-timeout 30

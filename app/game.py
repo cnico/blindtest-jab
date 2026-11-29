@@ -96,11 +96,6 @@ class Game:
             raise GameError("bad_message", "Le nombre de joueurs attendus doit être entre 1 et 64.")
         self.expected = count
 
-    def remove_player_connections(self) -> None:
-        """newGame : tous les joueurs (et leurs tokens) sont supprimés."""
-        self.players.clear()
-        self.by_token.clear()
-
     def new_game(self) -> None:
         self.reset_all()
 
@@ -147,9 +142,10 @@ class Game:
 
     # ----- buzzer ----------------------------------------------------------
 
-    def buzz(self, player: Player) -> dict | None:
+    def buzz(self, player: Player, at: int | None = None) -> dict | None:
         """Enregistre le premier buzz du joueur pour la manche active, sinon ignore.
 
+        `at` = horloge serveur relevée à la réception de la trame (avant toute attente).
         Retourne le message {type:"buzz", ...} ou None si ignoré (jamais d'erreur).
         """
         if self.phase != "active":
@@ -157,13 +153,15 @@ class Game:
         if any(b["playerId"] == player.id for b in self.buzzes):
             return None  # idempotent : un seul buzz par joueur et par manche
         self.seq += 1
-        entry = {"playerId": player.id, "name": player.name, "at": now_ms(), "seq": self.seq}
+        entry = {
+            "playerId": player.id,
+            "name": player.name,
+            "at": now_ms() if at is None else at,
+            "seq": self.seq,
+        }
         self.buzzes.append(entry)
-        self.buzzes.sort(key=lambda b: (b["at"], b["seq"]))
+        self.buzzes.sort(key=lambda b: (b["at"], b["seq"]))  # liste toujours triée
         return {"type": "buzz", **entry}
-
-    def buzzes_sorted(self) -> list[dict]:
-        return sorted(self.buzzes, key=lambda b: (b["at"], b["seq"]))
 
     # ----- scores ----------------------------------------------------------
 
@@ -210,7 +208,7 @@ class Game:
             "endedAt": self.ended_at,
             "track": self.track,
             "awarded": self.awarded,
-            "buzzes": self.buzzes_sorted(),
+            "buzzes": list(self.buzzes),
             "scoreboard": self.scoreboard()["scores"],
             "lobby": {k: v for k, v in self.lobby().items() if k != "type"},
         }

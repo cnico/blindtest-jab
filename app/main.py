@@ -37,6 +37,7 @@ class Connection:
         self.role: str | None = None  # None | "host" | "player"
         self.player_id: str | None = None
         self.last_seen = now_ms()
+        self.closed = False  # on_disconnect déjà traité (heartbeat puis fin de receive)
 
 
 class ConnectionManager:
@@ -91,29 +92,25 @@ class ConnectionManager:
 manager = ConnectionManager()
 
 
-async def heartbeat_loop() -> None:
-    """Ping toutes les 15 s ; une connexion sans aucune trame depuis 45 s est coupée.
+async def sweep_stale(now: int) -> None:
+    """Coupe les connexions sans aucune trame depuis 45 s (sockets half-ouvertes)."""
+    for conn in list(manager.connections):
+        if now - conn.last_seen > HEARTBEAT_TIMEOUT_MS:
+            with contextlib.suppress(Exception):
+                await conn.ws.close()
+            await on_disconnect(conn)
 
-    Le ping est envoyé au niveau protocole WebSocket lorsque le serveur ASGI le permet ;
-    uvicorn envoie de toute façon ses propres pings (ws_ping_interval) et ferme les
-    connexions dont le pong ne revient pas. Le sweep à 45 s couvre les sockets
-    half-ouvertes. Les clients envoient aussi un ping JSON régulier (synchro horloge).
+
+async def heartbeat_loop() -> None:
+    """Sweep toutes les 15 s.
+
+    Le ping protocole WebSocket est envoyé par uvicorn (--ws-ping-interval 15, cf.
+    Dockerfile) : l'ASGI ne permet pas à l'app d'en émettre. Les clients envoient un ping
+    JSON toutes les 5 s (synchro horloge), ce qui rafraîchit last_seen.
     """
-    ping_supported = True
     while True:
         await asyncio.sleep(HEARTBEAT_INTERVAL_S)
-        now = now_ms()
-        for conn in list(manager.connections):
-            if ping_supported:
-                try:
-                    await conn.ws.send({"type": "websocket.ping"})
-                    conn.last_seen = now
-                    continue
-                except Exception:
-                    ping_supported = False
-            if now - conn.last_seen > HEARTBEAT_TIMEOUT_MS:
-                manager.remove(conn)
-                await on_disconnect(conn)
+        await sweep_stale(now_ms())
 
 
 @asynccontextmanager
@@ -144,8 +141,13 @@ def snapshot() -> Snapshot:
 
 async def on_disconnect(conn: Connection) -> None:
     """Joueur parti : offline dans le lobby (score conservé) ; host parti : rôle libéré."""
+    if conn.closed:
+        return
+    conn.closed = True
     manager.remove(conn)
     if conn.role == "player" and conn.player_id in game.players:
+        if any(c.player_id == conn.player_id for c in manager.connections):
+            return  # déjà reconnecté sur une autre connexion : reste en ligne
         game.players[conn.player_id].online = False
         await manager.broadcast(game.lobby())
         snapshot().schedule(game)
@@ -183,7 +185,7 @@ async def handle_hello(conn: Connection, msg: protocol.HelloMessage) -> None:
     snapshot().schedule(game)
 
 
-async def handle_message(conn: Connection, raw: str) -> None:
+async def handle_message(conn: Connection, raw: str, received_at: int | None = None) -> None:
     try:
         data = json.loads(raw)
     except (json.JSONDecodeError, TypeError):
@@ -208,7 +210,7 @@ async def handle_message(conn: Connection, raw: str) -> None:
         if isinstance(msg, protocol.BuzzMessage):
             # Buzz hors manche active ou doublon : ignoré sans erreur.
             if conn.role == "player" and conn.player_id in game.players:
-                buzz = game.buzz(game.players[conn.player_id])
+                buzz = game.buzz(game.players[conn.player_id], received_at)
                 if buzz is not None:
                     await manager.broadcast(buzz)
             return
@@ -230,12 +232,12 @@ async def handle_host_message(conn: Connection, msg: object) -> None:
     elif isinstance(msg, protocol.StartRoundMessage):
         round_msg = game.start_round(msg.track.model_dump() if msg.track else None)
         await manager.broadcast(round_msg)
-        await manager.broadcast(protocol.buzzes_message(game.buzzes_sorted()))
+        await manager.broadcast(protocol.buzzes_message(list(game.buzzes)))
         snapshot().schedule(game)
     elif isinstance(msg, protocol.EndRoundMessage):
         round_msg = game.end_round()
         await manager.broadcast(round_msg)
-        await manager.broadcast(protocol.buzzes_message(game.buzzes_sorted()))
+        await manager.broadcast(protocol.buzzes_message(list(game.buzzes)))
     elif isinstance(msg, protocol.ResetRoundMessage):
         round_msg = game.reset_round()
         await manager.broadcast(round_msg)
@@ -267,8 +269,8 @@ async def ws_endpoint(ws: WebSocket) -> None:
     try:
         while True:
             raw = await ws.receive_text()
-            conn.last_seen = now_ms()
-            await handle_message(conn, raw)
+            conn.last_seen = now_ms()  # horodatage à la réception, avant le verrou
+            await handle_message(conn, raw, conn.last_seen)
     except WebSocketDisconnect:
         pass
     finally:

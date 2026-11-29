@@ -5,6 +5,7 @@ import { Net } from './net.js';
 
 const TOKEN_KEY = 'blindtest.token';
 const CODE_KEY = 'blindtest.hostCode';
+const NAME_KEY = 'blindtest.name';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -35,6 +36,7 @@ const state = {
 const pad = (n, w = 2) => String(n).padStart(w, '0');
 
 function fmtChrono(ms) {
+  ms = Math.floor(ms); // l'offset d'horloge (rtt/2) peut être fractionnaire
   const m = Math.floor(ms / 60000);
   const s = Math.floor(ms / 1000) % 60;
   const milli = ms % 1000;
@@ -84,7 +86,10 @@ function connect() {
     if (state.route === 'host') {
       if (state.hostCode) net.send({ type: 'hello', role: 'host', code: state.hostCode });
     } else if (state.token) {
-      net.send({ type: 'hello', role: 'player', token: state.token });
+      // Le nom accompagne le token : si le serveur ne connaît plus le token (redémarrage
+      // sans snapshot), il traite le hello comme une première connexion avec ce nom.
+      const name = localStorage.getItem(NAME_KEY) || undefined;
+      net.send({ type: 'hello', role: 'player', token: state.token, name });
     }
   };
   net.onclose = () => {
@@ -107,11 +112,11 @@ function applyState(s) {
   state.buzzes = s.buzzes || [];
   state.scoreboard = s.scoreboard || [];
   state.lobby = s.lobby || { expected: 0, players: [] };
-  if (s.phase === 'active') {
-    state.buzzed = false;
-    state.myBuzzAt = null;
-    state.awardedPlayerId = null;
-  }
+  // Reconnexion en pleine manche : on retrouve son propre buzz dans la liste serveur.
+  const mine = state.buzzes.find((b) => b.playerId === state.id);
+  state.buzzed = !!mine;
+  state.myBuzzAt = mine ? mine.at : null;
+  if (s.phase === 'active') state.awardedPlayerId = null;
   render();
 }
 
@@ -121,9 +126,11 @@ net.on('welcome', (msg) => {
     state.id = msg.id;
     state.token = msg.token;
     localStorage.setItem(TOKEN_KEY, msg.token);
+    const name = msg.state.lobby.players.find((p) => p.id === msg.id)?.name || '';
+    localStorage.setItem(NAME_KEY, name);
     $('#player-login').hidden = true;
     $('#player-panel').hidden = false;
-    $('#player-name-label').textContent = msg.state.lobby.players.find((p) => p.id === msg.id)?.name || '';
+    $('#player-name-label').textContent = name;
   } else {
     $('#host-login').hidden = true;
     $('#host-panel').hidden = false;
@@ -139,6 +146,11 @@ net.on('error', (msg) => {
     const el = $('#player-login-msg');
     el.textContent = 'Ce nom est déjà pris, choisis-en un autre.';
     el.hidden = false;
+  }
+  if (msg.code === 'host_taken' && state.route === 'host' && state.role === 'host') {
+    // Reconnexion : l'ancienne connexion animateur n'est pas encore détectée morte
+    // (≤ 45 s). On retente jusqu'à libération du rôle.
+    setTimeout(() => net.send({ type: 'hello', role: 'host', code: state.hostCode }), 5000);
   }
   if (msg.code === 'bad_code' && state.route === 'host') {
     $('#host-login').hidden = false;
@@ -204,6 +216,7 @@ net.on('scoreboard', (msg) => {
 net.on('gameReset', () => {
   // Fin de partie imposée par l'animateur : le token est supprimé, plus de reconnexion auto avec.
   localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(NAME_KEY);
   state.token = null;
   state.role = null;
   state.id = null;

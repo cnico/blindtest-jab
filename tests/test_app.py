@@ -385,3 +385,42 @@ def test_snapshot_written_by_app_on_changes(client, host, tmp_path, monkeypatch)
     assert data["round"] == 1
     assert data["players"][0]["name"] == "Léa"
     assert data["players"][0]["token"] == w["token"]
+
+
+# ----- reconnexion / heartbeat / horodatage ---------------------------------
+
+
+def test_stale_connection_does_not_mark_reconnected_player_offline(client):
+    ws1, w1 = join_player(client, "Léa")
+    drain_until(ws1, "lobby")
+    ws2 = open_ws(client)  # changement de réseau : nouvelle connexion avant la mort de l'ancienne
+    ws2.send_json({"type": "hello", "role": "player", "token": w1["token"]})
+    drain_until(ws2, "lobby")
+    ws1.close()
+    ws2.send_json({"type": "ping", "c": 1})
+    drain_until(ws2, "pong")
+    assert main.game.players[w1["id"]].online is True
+
+
+def test_sweep_closes_silent_connections_after_45s(client, host):
+    ws, w = join_player(client, "Léa")
+    drain_until(ws, "lobby")
+    drain_until(host, "lobby")
+    for conn in main.manager.connections:
+        if conn.role == "player":
+            conn.last_seen -= main.HEARTBEAT_TIMEOUT_MS + 1
+    client.portal.call(main.sweep_stale, main.now_ms())
+    lobby = drain_until(host, "lobby")[-1]
+    assert lobby["players"][0]["online"] is False
+    with pytest.raises(WebSocketDisconnect):
+        ws.receive_json()
+
+
+def test_buzz_ranked_by_reception_time_not_processing_order():
+    g = Game()
+    late, _ = g.hello_player("Léa", None)
+    early, _ = g.hello_player("Bob", None)
+    g.start_round(None)
+    g.buzz(late, at=1_000)  # traité en premier mais reçu après
+    g.buzz(early, at=999)
+    assert [b["playerId"] for b in g.buzzes] == [early.id, late.id]
