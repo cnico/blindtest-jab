@@ -22,7 +22,7 @@ The system SHALL accept only the first `{type:"buzz"}` of each player while the 
 ### Requirement: Horodatage serveur à la milliseconde avec départage
 
 The system SHALL record each accepted buzz as `{playerId, name, at, seq}` where `at` is
-`Date.now()` on the server at message reception and `seq` is a server-side monotonic counter
+`int(time.time() * 1000)` on the server at message reception and `seq` is a server-side monotonic counter
 used to break exact-millisecond ties. The official order is by `at`, then `seq`.
 
 #### Scenario: Deux buzz dans la même milliseconde

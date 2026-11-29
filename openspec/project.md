@@ -59,7 +59,7 @@ blindtest-app/
 ├── app/                          # backend Python
 │   ├── __init__.py
 │   ├── main.py                   # FastAPI : statique public/ (dev) + route WebSocket /ws + /healthz
-│   ├── game.py                   # machine à états : lobby -> manche active -> manche terminée -> scores
+│   ├── game.py                   # machine à états des phases : idle -> active -> ended -> (idle | active)
 │   ├── protocol.py               # modèles/validation des messages JSON (pydantic)
 │   └── snapshot.py               # persistance optionnelle data/state.json (sans BDD)
 ├── public/                       # 100 % statique, aucun build (servi par nginx en prod)

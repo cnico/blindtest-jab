@@ -20,7 +20,7 @@ gitignored), `certs/` (certificats, gitignored), `openspec/` (spécifications).
 The system SHALL ship a multi-stage `Dockerfile` based on `python:3.13-slim` with
 dependencies installed by `uv` from the frozen lock (`uv sync --frozen --no-dev`), running
 as a **non-root** user, exposing port 3000, with a `HEALTHCHECK` on `GET /healthz`, and
-started with `uvicorn app.main:app --host 0.0.0.0 --port 3000`.
+started with `uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-3000}` (shell form, so `PORT` is honoured).
 
 #### Scenario: Build reproductible
 
@@ -65,10 +65,12 @@ Config: `deploy/nginx.conf`.
 
 ### Requirement: TLS Let's Encrypt
 
-The system SHALL use Let's Encrypt certificates obtained with `certbot certonly --webroot`
+The system SHALL use Let's Encrypt certificates renewed with `certbot --webroot`
 (webroot = `./public`, the ACME challenge being served by the nginx container on port 80),
-stored in `./certs/letsencrypt` and mounted read-only into the nginx container. Renewal:
-`certbot renew` puis `docker compose restart nginx`.
+stored in `./certs/letsencrypt` (`certbot --config-dir ./certs/letsencrypt`) and mounted
+read-only into the nginx container. The first certificate is obtained with `--standalone`
+(see deployment procedure). Renewal: `certbot renew --config-dir ./certs/letsencrypt
+--webroot -w ./public` puis `docker compose restart nginx`.
 
 ### Requirement: Aucune base de données
 
@@ -83,14 +85,17 @@ process memory; the optional `data/state.json` snapshot is a plain file on a com
 ### Requirement: Procédure de déploiement sur un VPS OVH
 
 Deployment SHALL follow these steps on a fresh Debian 12 VPS OVH:
-1. install Docker Engine + compose plugin and `ufw`; `ufw allow 80/tcp,443/tcp`
-2. clone the repo into `/opt/blindtest`; `cp .env.example .env` and set `HOST_CODE`
+1. install Docker Engine + compose plugin and `ufw`; `ufw allow OpenSSH`,
+   `ufw allow 80,443/tcp`, then `ufw enable` (SSH autorisé **avant** d'activer ufw)
+2. clone the repo into `/opt/blindtest`; `cp .env.example .env` and set `HOST_CODE`;
+   create `data/` writable by the container's non-root user
 3. build the image (`docker build`) or pull it from a registry (OVH Public Cloud Registry,
    GHCR, Docker Hub) referenced by `image:` in `docker-compose.yml`
-4. obtain the first certificate: `docker compose up -d nginx` puis
-   `certbot certonly --webroot -w /opt/blindtest/public -d <domaine>`,
-   then `docker compose up -d` (all services)
-5. logs: `docker compose logs -f app`; updates: pull new image + `docker compose up -d`
+4. obtain the first certificate before nginx runs (nginx cannot start its 443 server
+   without it): `certbot certonly --standalone --config-dir /opt/blindtest/certs/letsencrypt
+   -d <domaine>`, then `docker compose up -d` (all services)
+5. logs: `docker compose logs -f app`; updates: `git pull` (statique `public/` servie
+   directement par nginx) + pull or build the new image + `docker compose up -d`
 
 #### Scenario: Mise à jour en production
 
@@ -100,7 +105,8 @@ Deployment SHALL follow these steps on a fresh Debian 12 VPS OVH:
 
 ### Requirement: Ports et pare-feu
 
-The system SHALL expose only ports 80 and 443 on the host (ufw); port 3000 of the app
+The system SHALL expose only ports 80 and 443 (plus SSH for administration) on the host
+(ufw); port 3000 of the app
 SHALL remain internal to the compose network and unreachable from outside.
 
 ### Requirement: Portabilité vers une plateforme conteneur OVH

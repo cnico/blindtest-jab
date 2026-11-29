@@ -11,7 +11,8 @@ le tableau des scores en continu à tous les clients — sans aucune base de don
 
 The system SHALL let the host send `{type:"award", playerId}` only while the phase is
 `ended` and only once per round. The player's score SHALL increment by 1 and the attribution
-SHALL be recorded with the round number (history kept in memory for the session).
+SHALL be recorded with the round number (history kept in memory for the session). An
+unknown `playerId` SHALL be rejected with `{type:"error", code:"bad_message"}`.
 
 #### Scenario: L'animateur désigne le gagnant
 
@@ -41,7 +42,8 @@ broadcast the new scoreboard.
 
 ### Requirement: Persistance optionnelle sans base de données
 
-The system SHALL optionally snapshot players and scores to `data/state.json` (debounced
+The system SHALL optionally snapshot players (with tokens), scores and round number to
+`data/state.json` (debounced
 1 s after each change, plus on SIGTERM) and SHALL reload it at startup if present and valid.
 If the file is absent or invalid, the server starts empty. No external database is used;
 `data/` is gitignored.
@@ -49,4 +51,5 @@ If the file is absent or invalid, the server starts empty. No external database 
 #### Scenario: Redémarrage du serveur
 
 - **WHEN** the app container restarts (déploiement ou crash) with a valid `data/state.json`
-- **THEN** players (with tokens), scores and round number are restored; buzz lists are not
+- **THEN** players (with tokens, all offline), scores and round number are restored; buzz
+  lists are not and the phase restarts at `idle`

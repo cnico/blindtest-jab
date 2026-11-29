@@ -15,8 +15,26 @@ player count, and the live list of players (name, online/offline badge, score).
 ### Requirement: Contrôles de manche et chrono
 
 The page SHALL provide: a start-round button with optional track title/URL inputs, a large
-chrono (`mm:ss.mmm`) driven by the server clock, the round number, an end-round button and
-a reset-scores button.
+chrono (`mm:ss.mmm`) driven by the server clock, the round number, an end-round button, a
+skip-round button (`resetRound`, visible when the phase is `ended`) and a reset-scores button.
+
+### Requirement: Nouvelle partie avec double validation
+
+The page SHALL provide a « Nouvelle partie » button. Because it deletes all players and
+scores, it SHALL require a double validation inside the page (no native `confirm()`): a
+first click opens a confirmation step stating that all players will be disconnected and
+scores lost, and only a second explicit click on « Confirmer » sends `{type:"newGame"}`.
+Cancelling, or not confirming within 10 s, returns to the initial state without sending.
+
+#### Scenario: Confirmation de la nouvelle partie
+
+- **WHEN** the host clicks « Nouvelle partie » then « Confirmer »
+- **THEN** the client sends `newGame` and the lobby, buzz list and scoreboard empty out
+
+#### Scenario: Clic accidentel
+
+- **WHEN** the host clicks « Nouvelle partie » then « Annuler » (or waits 10 s)
+- **THEN** nothing is sent and the game continues unchanged
 
 ### Requirement: Classement des buzz en direct
 

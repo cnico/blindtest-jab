@@ -11,7 +11,14 @@ maximal, avec un retour immédiat et une reconnexion transparente.
 
 The page SHALL ask only for a name on first visit (2–24 caractères), store the returned
 `token` in `localStorage`, and on later visits reconnect automatically without asking
-anything.
+anything. Once registered, the page SHALL offer no way to change the name; it displays the
+name returned by `welcome`. On `error/name_taken` the page asks for another name.
+
+### Requirement: Fin de partie imposée par l'animateur
+
+On receiving `{type:"gameReset"}`, the page SHALL delete the stored `token`, SHALL NOT
+auto-reconnect with it, and SHALL show the name form again with the message
+« L'animateur a lancé une nouvelle partie ».
 
 ### Requirement: Bouton buzzer plein écran
 

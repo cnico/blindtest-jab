@@ -23,8 +23,9 @@ SHALL become `active`, and the buzz list SHALL be cleared.
 
 ### Requirement: Une seule manche active à la fois
 
-The system SHALL reject `startRound` while the phase is `active` or `ended` with
-`{type:"error", code:"round_in_progress"}`; the host must end the current round first.
+The system SHALL accept `startRound` from phase `idle` or `ended`, and SHALL reject it
+while the phase is `active` with `{type:"error", code:"round_in_progress"}`; the host must
+end the current round first.
 
 ### Requirement: Chrono de référence serveur
 
@@ -41,7 +42,8 @@ display the elapsed time as `estimatedServerNow - startedAt`, refreshed at least
 
 The system SHALL let the host send `{type:"endRound"}` during an active round; the server
 sets `endedAt` (server ms), switches the phase to `ended`, stops accepting buzzes and
-broadcasts the final buzz list ordered by arrival time.
+broadcasts the final buzz list ordered by arrival time. `endRound` outside phase `active`
+SHALL be rejected with `{type:"error", code:"not_active"}`.
 
 #### Scenario: L'animateur termine la manche
 
@@ -58,4 +60,5 @@ never used for synchronization — the server clock and the chrono are the only 
 ### Requirement: Retour en phase idle
 
 The system SHALL allow the host to send `{type:"resetRound"}` from phase `ended` to return
-to `idle` (round counter kept, buzz list cleared) without awarding a point.
+to `idle` (round counter kept, buzz list cleared) without awarding a point. `resetRound`
+outside phase `ended` SHALL be rejected with `{type:"error", code:"not_ended"}`.

@@ -39,12 +39,18 @@ rechargée) restores the identity, the name and the score without rien ressaisir
 #### Scenario: Reconnexion avec token
 
 - **WHEN** a client sends `{type:"hello", role:"player", token:"…", name:"Léa"}`
-- **THEN** the server re-attaches the existing player (same id, score preserved) and marks it online
+- **THEN** the server re-attaches the existing player (same id, registered name and score
+  preserved — the sent `name` is ignored) and marks it online
+
+#### Scenario: Token inconnu
+
+- **WHEN** a client sends `hello` with a token the server does not know (ex. redémarrage sans snapshot)
+- **THEN** the server ignores the token and treats the message as a first connection with `name`
 
 ### Requirement: Horloge serveur comme seule source de vérité
 
 The system SHALL timestamp every buzz and every round event with the server clock
-(`Date.now()`, précision milliseconde) at the moment the message is received. Client clocks
+(`int(time.time() * 1000)`, précision milliseconde) at the moment the message is received. Client clocks
 SHALL NOT be used for ordering. Clients estimate the server clock offset via `ping`/`pong`
 only to display the chrono.
 
@@ -68,8 +74,8 @@ lobby but keeps its score and can reconnect with its token.
 ### Requirement: Snapshot complet de l'état à la (re)connexion
 
 The system SHALL include in `welcome.state` the complete current state: phase
-(`idle` / `active` / `ended`), round number, `startedAt`, full ordered buzz list, scoreboard
-and lobby — so a client joining mid-game sees a consistent view.
+(`idle` / `active` / `ended`), round number, `startedAt`, `endedAt`, `track`, whether the
+current round has been awarded, full ordered buzz list, scoreboard and lobby — so a client joining mid-game sees a consistent view.
 
 #### Scenario: Joueur rejoint en pleine manche
 
@@ -79,5 +85,7 @@ and lobby — so a client joining mid-game sees a consistent view.
 ### Requirement: Messages d'erreur structurés
 
 The system SHALL report all rejected actions as `{type:"error", code, message}` with a stable
-`code` (`bad_message`, `bad_code`, `host_taken`, `name_taken`, `round_in_progress`,
-`not_active`, `already_awarded`), without closing the connection.
+`code` (`bad_message`, `bad_code`, `host_taken`, `name_taken`, `forbidden`,
+`round_in_progress`, `not_active`, `not_ended`, `already_awarded`), without closing the
+connection. Host-only messages (`setExpectedPlayers`, `startRound`, `endRound`, `resetRound`,
+`award`, `resetScores`, `newGame`) sent by a non-host client SHALL be rejected with `forbidden`.
