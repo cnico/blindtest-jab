@@ -60,6 +60,9 @@ class Game:
         self.track: dict | None = None
         self.awarded = False
         self.winner: dict | None = None  # {playerId, name} du point de la manche courante
+        # Joueurs mis KO (mauvaise réponse) pendant une pause : bloqués jusqu'à la fin de la
+        # manche. [{playerId, name}] dans l'ordre des KO.
+        self.ko: list[dict] = []
         self.buzzes: list[dict] = []  # [{playerId, name, at, seq}] triés par (at, seq)
         self.seq = 0  # compteur monotonique serveur de départage
         self.players: dict[str, Player] = {}
@@ -133,6 +136,7 @@ class Game:
         self.track = track or None
         self.awarded = False
         self.winner = None
+        self.ko = []
         self.buzzes = []
         self.phase = "active"
         return {
@@ -166,6 +170,8 @@ class Game:
         self.started_at += now_ms() - self.paused_at
         self.paused_at = None
         self.phase = "active"
+        # Les buzz sont effacés : les joueurs non KO peuvent rebuzzer, les KO restent bloqués.
+        self.buzzes = []
         return {
             "type": "round",
             "phase": "active",
@@ -173,7 +179,25 @@ class Game:
             "startedAt": self.started_at,
             "track": self.track,
             "resumed": True,
+            "buzzes": [],
+            "ko": list(self.ko),
         }
+
+    def mark_ko(self, player_id: object) -> dict:
+        """Mauvaise réponse : le joueur (qui a buzzé) est bloqué jusqu'à la fin de la manche."""
+        if self.phase != "paused":
+            raise GameError("not_paused", "Un joueur ne peut être mis KO que pendant la pause.")
+        buzz = next((b for b in self.buzzes if b["playerId"] == player_id), None)
+        if buzz is None:
+            raise GameError("bad_message", "Ce joueur n'a pas buzzé pendant cette manche.")
+        if self.is_ko(buzz["playerId"]):
+            raise GameError("already_ko", f"{buzz['name']} est déjà KO.")
+        entry = {"playerId": buzz["playerId"], "name": buzz["name"]}
+        self.ko.append(entry)
+        return {"type": "ko", "round": self.round, **entry}
+
+    def is_ko(self, player_id: str) -> bool:
+        return any(k["playerId"] == player_id for k in self.ko)
 
     def end_round(self) -> dict:
         if self.phase not in ("active", "paused"):
@@ -198,6 +222,7 @@ class Game:
         self.ended_at = None
         self.paused_at = None
         self.winner = None
+        self.ko = []
         return {"type": "round", "phase": "idle", "round": self.round}
 
     # ----- buzzer ----------------------------------------------------------
@@ -210,8 +235,10 @@ class Game:
         """
         if self.phase != "active":
             return None
+        if self.is_ko(player.id):
+            return None  # mauvaise réponse : bloqué jusqu'à la fin de la manche
         if any(b["playerId"] == player.id for b in self.buzzes):
-            return None  # idempotent : un seul buzz par joueur et par manche
+            return None  # idempotent : un seul buzz par joueur (jusqu'à une reprise de pause)
         self.seq += 1
         entry = {
             "playerId": player.id,
@@ -236,6 +263,8 @@ class Game:
             raise GameError("already_awarded", "Un point a déjà été attribué pour cette manche.")
         if not isinstance(player_id, str) or player_id not in self.players:
             raise GameError("bad_message", "playerId inconnu.")
+        if self.is_ko(player_id):
+            raise GameError("player_ko", "Ce joueur a donné une mauvaise réponse (KO).")
         round_msg = self.end_round() if self.phase == "paused" else None
         player = self.players[player_id]
         player.score += 1
@@ -244,10 +273,37 @@ class Game:
         self.award_history.append({"round": self.round, "playerId": player_id})
         return round_msg
 
-    def reset_scores(self) -> None:
+    def adjust_score(self, player_id: object, delta: int) -> None:
+        """Correction manuelle (+1 / -1) par l'animateur, à tout moment de la partie.
+
+        Indépendante de la manche : ni gagnant, ni historique d'attribution. Score jamais < 0.
+        """
+        if not isinstance(player_id, str) or player_id not in self.players:
+            raise GameError("bad_message", "playerId inconnu.")
+        player = self.players[player_id]
+        if player.score + delta < 0:
+            raise GameError("score_min", f"Le score de {player.name} est déjà à 0.")
+        player.score += delta
+
+    def reset_scores(self) -> dict:
+        """Scores à 0 et retour à la manche 1 : la manche en cours éventuelle est annulée.
+
+        Les joueurs restent inscrits. Retourne le message `round` (idle, round 0) à diffuser.
+        """
         for p in self.players.values():
             p.score = 0
         self.award_history = []
+        self.round = 0
+        self.phase = "idle"
+        self.started_at = None
+        self.ended_at = None
+        self.paused_at = None
+        self.track = None
+        self.awarded = False
+        self.winner = None
+        self.ko = []
+        self.buzzes = []
+        return {"type": "round", "phase": "idle", "round": 0}
 
     # ----- vues ------------------------------------------------------------
 
@@ -277,6 +333,7 @@ class Game:
             "track": self.track,
             "awarded": self.awarded,
             "winner": self.winner,
+            "ko": list(self.ko),
             "buzzes": list(self.buzzes),
             "scoreboard": self.scoreboard()["scores"],
             "lobby": {k: v for k, v in self.lobby().items() if k != "type"},

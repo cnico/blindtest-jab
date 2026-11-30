@@ -44,7 +44,7 @@ blindtest-app/
 
 ```bash
 uv sync                                   # installe deps + ruff/pytest
-HOST_CODE=1234 uv run uvicorn app.main:app --port 3000
+HOST_CODE=1234 uv run uvicorn app.main:app --port 3000 --reload   # redémarre à chaque modif du code
 ```
 
 - Joueur : http://localhost:3000/ (l'adresse à partager aux joueurs)

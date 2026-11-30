@@ -37,13 +37,15 @@ rejected with `not_active`. From `paused` the host can:
 
 - `{type:"resumeRound"}` (annuler la pause): `startedAt` is shifted forward by the pause
   duration so the chrono continues where it stopped, the phase returns to `active`, the buzz
-  list is kept (one buzz per player per round still applies) and the server broadcasts
-  `{type:"round", phase:"active", round, startedAt, track, resumed:true}`. Outside `paused`,
+  list is cleared so that players who are not KO can buzz again (KO players stay blocked, see
+  `buzzer-ordre`) and the server broadcasts
+  `{type:"round", phase:"active", round, startedAt, track, resumed:true, buzzes:[], ko}`. Outside `paused`,
   `resumeRound` is rejected with `not_paused`;
 - `award`: the round is first ended at `pausedAt` (a `round` message with phase `ended` and
   the final `buzzes` are broadcast), then the point is awarded;
 - `endRound`: the round ends with `endedAt = pausedAt`;
-- `resetRound`: the round is skipped without a point and the phase returns to `idle`.
+- `resetRound`: the round is skipped without a point and the phase returns to `idle`;
+- `markKo`: mark a player who buzzed as wrong (KO), see `buzzer-ordre`.
 
 #### Scenario: Pause puis reprise
 

@@ -38,7 +38,7 @@
         <span class="bar-round">Manche <strong id="round">–</strong></span>
         <span class="phase" id="phase">En attente</span>
       </div>
-      <span class="conn conn-off">connexion…</span>
+      <span class="conn conn-off" title="État de la connexion">connexion…</span>
     </header>
 
     <main class="grid">
@@ -46,29 +46,22 @@
       <div class="col-main">
         <section class="card round-card" id="round-card">
           <div class="chrono tabular" id="chrono">00:00.000</div>
-          <p class="now-playing" id="now-playing" hidden></p>
 
-          <!-- Préparation de la manche suivante (idle / ended) -->
-          <div class="next" id="next-controls">
-            <div class="fields">
-              <label><span>Titre du morceau <span class="opt">(optionnel)</span></span>
-                <input id="track-title" type="text" autocomplete="off">
-              </label>
-              <label><span>Lien <span class="opt">(optionnel)</span></span>
-                <input id="track-url" type="url" autocomplete="off" placeholder="https://…">
-              </label>
+          <!-- Actions de manche : dans la carte sur grand écran, barre fixe en bas sur smartphone -->
+          <div class="actions" id="actions">
+            <!-- Préparation de la manche suivante (idle / ended) -->
+            <div class="next" id="next-controls">
+              <button id="start-btn" type="button" class="btn btn-go btn-xl">▶ Lancer la manche</button>
             </div>
-            <button id="start-btn" type="button" class="btn btn-go btn-xl">▶ Lancer la manche</button>
-          </div>
 
-          <!-- Manche en cours / en pause -->
-          <div class="live" id="live-controls" hidden>
-            <button id="pause-btn" type="button" class="btn btn-pause btn-xl">⏸ Pause</button>
-            <button id="resume-btn" type="button" class="btn btn-go btn-xl" hidden>▶ Reprendre la manche</button>
-            <button id="end-btn" type="button" class="btn btn-stop btn-xl">■ Stop — terminer la manche</button>
-          </div>
+            <!-- Manche en cours / en pause -->
+            <div class="live" id="live-controls" hidden>
+              <button id="pause-btn" type="button" class="btn btn-pause btn-xl">⏸ Pause</button>
+              <button id="resume-btn" type="button" class="btn btn-go btn-xl" hidden>▶ Reprendre la manche</button>
+            </div>
 
-          <button id="skip-inline" type="button" class="btn btn-ghost" hidden>Passer sans attribuer de point</button>
+            <button id="skip-inline" type="button" class="btn btn-ghost" hidden>Passer sans attribuer de point</button>
+          </div>
 
           <p class="hint" id="round-hint"></p>
         </section>
@@ -76,10 +69,10 @@
         <section class="card">
           <div class="card-head">
             <h2>Ordre des buzz</h2>
-            <button id="skip-btn" type="button" class="btn btn-ghost" hidden>Passer sans attribuer de point</button>
           </div>
           <ol class="buzzes" id="buzz-list"></ol>
           <p class="empty" id="buzz-empty">Aucun buzz pour le moment.</p>
+          <p class="ko-list" id="ko-list" hidden></p>
         </section>
       </div>
 
@@ -95,8 +88,8 @@
             <code id="join-url"></code>
           </div>
           <p class="lobby-full" id="lobby-full" hidden>Partie complète : les nouveaux joueurs sont refusés. Augmente le nombre attendu pour ouvrir des places.</p>
-          <table class="scores">
-            <thead><tr><th>#</th><th>Joueur</th><th class="num">Points</th></tr></thead>
+          <table class="scores" id="scores-table">
+            <thead><tr><th>#</th><th>Joueur</th><th class="num">Points</th><th class="adj"><span class="sr-only">Corriger</span></th></tr></thead>
             <tbody id="scores-body"></tbody>
           </table>
           <p class="empty" id="scores-empty">Personne n'a encore rejoint.</p>

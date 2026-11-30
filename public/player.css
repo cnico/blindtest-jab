@@ -21,6 +21,8 @@ body.player {
 body.player.is-active { background: #24091f; }
 body.player.is-buzzed { background: #082119; }
 body.player.is-paused { background: #241a06; }
+body.player.is-ko { background: #1c0b10; }
+.is-ko .status { color: #ff9db3; }
 
 /* ----- inscription ------------------------------------------------------ */
 
@@ -117,12 +119,22 @@ body.player.is-paused { background: #241a06; }
 .me-round { color: var(--muted); font-size: 0.9rem; }
 .me-score {
   display: flex;
-  align-items: baseline;
-  gap: 0.3rem;
+  flex-direction: column;
+  align-items: flex-end;
+  flex: none;
+  max-width: 50%;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 14px;
-  padding: 0.4rem 0.9rem;
+  padding: 0.35rem 0.85rem;
+}
+.me-score-line { display: flex; align-items: baseline; gap: 0.3rem; line-height: 1.1; }
+.me-rank {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #ffd27a;
+  text-align: right;
+  line-height: 1.25;
 }
 .me-score-value { font-size: 1.8rem; font-weight: 900; }
 .me-score-label { color: var(--muted); font-size: 0.85rem; }
@@ -184,6 +196,11 @@ body.player.is-paused { background: #241a06; }
   background: radial-gradient(circle at 35% 30%, #ffd77a, #f5a623 55%, #b36d00);
   box-shadow: 0 0 0 10px rgba(245, 166, 35, 0.18), 0 18px 0 #6b4100, 0 30px 60px rgba(245, 166, 35, 0.3);
   color: #3a2300;
+}
+.is-ko .buzzer:disabled {
+  background: radial-gradient(circle at 35% 30%, #6b3a48, #4a1f2b 60%, #2e1119);
+  box-shadow: 0 0 0 10px rgba(255, 61, 110, 0.08), 0 18px 0 #1f0a10;
+  color: #ff9db3;
 }
 .is-buzzed .buzzer:disabled {
   background: radial-gradient(circle at 35% 30%, #7dffcb, var(--ok) 55%, #12996a);

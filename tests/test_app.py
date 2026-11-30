@@ -36,6 +36,7 @@ def test_static_host_page_served(client):
     r = client.get("/animateur/")
     assert r.status_code == 200
     assert "Régie animateur" in r.text and "host.js" in r.text
+    assert r.headers["cache-control"] == "no-cache"  # jamais d'ancienne régie en cache
     for asset in (
         "/logo-jab.png",
         "/favicon.ico",
@@ -373,10 +374,20 @@ def test_reset_scores(client, host):
     drain_until(host, "buzzes")
     host.send_json({"type": "award", "playerId": w1["id"]})
     drain_until(host, "lobby")
+    host.send_json({"type": "startRound"})  # manche 2 en cours au moment du reset
+    drain_until(host, "buzzes")
     host.send_json({"type": "resetScores"})
     msgs = drain_until(host, "lobby")
     sb = [m for m in msgs if m["type"] == "scoreboard"][0]
     assert all(s["score"] == 0 for s in sb["scores"])
+    rnd = [m for m in msgs if m["type"] == "round"][0]
+    assert rnd == {"type": "round", "phase": "idle", "round": 0}  # manche en cours annulée
+    seen = drain_until(ws1, "lobby", limit=40)  # le joueur reçoit aussi le retour à 0
+    while not any(m == rnd for m in seen):
+        seen = drain_until(ws1, "lobby", limit=40)
+    assert main.game.state()["buzzes"] == [] and main.game.state()["winner"] is None
+    host.send_json({"type": "startRound"})  # on repart à la manche 1
+    assert [m for m in drain_until(host, "buzzes") if m["type"] == "round"][0]["round"] == 1
 
 
 # ----- nouvelle partie ------------------------------------------------------
@@ -576,3 +587,76 @@ def test_point_awarded_announced_to_all_players(client, host):
     host.send_json({"type": "resetRound"})
     drain_until(host, "buzzes")
     assert main.game.state()["winner"] is None  # effacé à la manche suivante
+
+
+# ----- KO (mauvaise réponse) ------------------------------------------------
+
+
+def test_ko_blocks_player_until_end_of_round_and_others_can_rebuzz(client, host):
+    ws1, w1 = join_player(client, "Léa")
+    ws2, w2 = join_player(client, "Bob")
+    ws3, w3 = join_player(client, "Zoé")
+    host.send_json({"type": "startRound"})
+    drain_until(host, "buzzes")
+    ws1.send_json({"type": "buzz"})
+    drain_until(host, "buzz")
+    host.send_json({"type": "markKo", "playerId": w1["id"]})  # hors pause -> refusé
+    assert host.receive_json()["code"] == "not_paused"
+    ws2.send_json({"type": "buzz"})
+    drain_until(host, "buzz")
+    host.send_json({"type": "pauseRound"})
+    round_msg(host)
+    host.send_json({"type": "markKo", "playerId": w3["id"]})  # Zoé n'a pas buzzé
+    assert host.receive_json()["code"] == "bad_message"
+    host.send_json({"type": "markKo", "playerId": w1["id"]})
+    expected = {"type": "ko", "round": 1, "playerId": w1["id"], "name": "Léa"}
+    for ws in (host, ws1, ws2):
+        assert drain_until(ws, "ko")[-1] == expected
+    host.send_json({"type": "markKo", "playerId": w1["id"]})
+    assert host.receive_json()["code"] == "already_ko"
+    host.send_json({"type": "award", "playerId": w1["id"]})  # un KO ne peut pas gagner
+    assert host.receive_json()["code"] == "player_ko"
+    host.send_json({"type": "resumeRound"})
+    resumed = round_msg(host)
+    assert resumed["buzzes"] == [] and resumed["ko"] == [{"playerId": w1["id"], "name": "Léa"}]
+    ws1.send_json({"type": "buzz"})  # Léa KO : ignorée
+    ws2.send_json({"type": "buzz"})  # Bob non KO : peut rebuzzer
+    buzz = drain_until(host, "buzz")[-1]
+    assert buzz["playerId"] == w2["id"]
+    assert [b["playerId"] for b in main.game.buzzes] == [w2["id"]]
+    assert main.game.state()["ko"] == [{"playerId": w1["id"], "name": "Léa"}]
+    # Manche suivante : plus personne n'est KO.
+    host.send_json({"type": "endRound"})
+    drain_until(host, "buzzes")
+    host.send_json({"type": "resetRound"})
+    drain_until(host, "buzzes")
+    host.send_json({"type": "startRound"})
+    drain_until(host, "buzzes")
+    assert main.game.ko == []
+    ws1.send_json({"type": "buzz"})
+    assert drain_until(host, "buzz")[-1]["playerId"] == w1["id"]
+
+
+def test_adjust_score_plus_minus_one_at_any_time(client, host):
+    ws1, w1 = join_player(client, "Léa")
+    host.send_json({"type": "adjustScore", "playerId": w1["id"], "delta": -1})  # déjà à 0
+    assert drain_until(host, "error")[-1]["code"] == "score_min"
+    host.send_json({"type": "startRound"})  # en pleine manche : autorisé
+    drain_until(host, "buzzes")
+    for _ in range(2):
+        host.send_json({"type": "adjustScore", "playerId": w1["id"], "delta": 1})
+        drain_until(host, "lobby")
+    host.send_json({"type": "adjustScore", "playerId": w1["id"], "delta": -1})
+    msgs = drain_until(host, "lobby")
+    sb = [m for m in msgs if m["type"] == "scoreboard"][0]
+    assert sb["scores"][0]["score"] == 1
+    sb_player = drain_until(ws1, "scoreboard", limit=40)[-1]  # les joueurs sont prévenus
+    assert sb_player["scores"][0]["score"] == 1
+    assert main.game.phase == "active" and main.game.awarded is False  # manche intacte
+    for bad in (2, 0, "1", None):
+        host.send_json({"type": "adjustScore", "playerId": w1["id"], "delta": bad})
+        assert host.receive_json()["code"] == "bad_message", bad
+    host.send_json({"type": "adjustScore", "playerId": "inconnu", "delta": 1})
+    assert host.receive_json()["code"] == "bad_message"
+    ws1.send_json({"type": "adjustScore", "playerId": w1["id"], "delta": 1})  # joueur
+    assert drain_until(ws1, "error")[-1]["code"] == "forbidden"

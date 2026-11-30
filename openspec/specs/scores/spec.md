@@ -48,10 +48,33 @@ The system SHALL broadcast
 `{type:"scoreboard", scores:[{playerId, name, score, online}]}` sorted by score descending
 then name ascending on every change, and SHALL include it in `welcome.state`.
 
+### Requirement: Correction manuelle du score
+
+The system SHALL let the host send `{type:"adjustScore", playerId, delta}` with `delta` equal to
+`1` or `-1`, at any time of the game and whatever the round phase, to add or remove one point.
+The adjustment does not change the round (no winner, no award history). A score SHALL never go
+below 0 (`error/score_min`); an unknown player or another `delta` is rejected with
+`bad_message`. The server broadcasts the new `scoreboard` and `lobby`.
+
+#### Scenario: Point retiré après une erreur d'attribution
+
+- **WHEN** Bob has 2 points and the host sends `adjustScore` with `delta:-1` for Bob
+- **THEN** Bob has 1 point and every client receives the updated scoreboard
+
 ### Requirement: Reset des scores
 
-The system SHALL let the host send `{type:"resetScores"}` to set all scores to 0 and
-broadcast the new scoreboard.
+The system SHALL let the host send `{type:"resetScores"}` to set all scores to 0 (award
+history cleared) and restart the round counter: the round counter returns to 0 so that the
+next `startRound` is round 1, and any round in progress (`active`, `paused` or `ended`) is
+cancelled — phase `idle`, buzz list, KO list and winner cleared. Players stay registered and
+connected. The server broadcasts `{type:"round", phase:"idle", round:0}`, an empty `buzzes`
+list, the new `scoreboard` and the `lobby`.
+
+#### Scenario: Remise à zéro en cours de partie
+
+- **WHEN** round 2 is `active`, Léa has 1 point, and the host sends `resetScores`
+- **THEN** all clients receive `round/idle` with `round:0`, Léa's score is 0, and the next
+  `startRound` starts round 1
 
 ### Requirement: Persistance optionnelle sans base de données
 

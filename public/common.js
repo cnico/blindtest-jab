@@ -5,6 +5,42 @@ export const pad = (n, w = 2) => String(n).padStart(w, '0');
 
 export const $ = (sel) => document.querySelector(sel);
 
+/** Libellé accordé : 0 pt, 1 pt, 2 pts… */
+export const ptsLabel = (n) => (Math.abs(n) >= 2 ? 'pts' : 'pt');
+
+/**
+ * Scores de tous les joueurs, triés comme le serveur (score décroissant, puis nom).
+ * Le scoreboard n'est renvoyé qu'aux changements de score : on le complète avec les joueurs
+ * du lobby arrivés depuis.
+ */
+export function allScores(state) {
+  const known = new Set(state.scoreboard.map((s) => s.playerId));
+  return [
+    ...state.scoreboard,
+    ...state.lobby.players.filter((p) => !known.has(p.id))
+      .map((p) => ({ playerId: p.id, name: p.name, score: p.score, online: p.online })),
+  ].sort((a, b) => b.score - a.score || a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }));
+}
+
+/**
+ * Place d'un joueur au classement : rang = 1 + nombre de joueurs ayant strictement plus de
+ * points (deux 1ers ex-aequo, puis 3ème). null tant qu'aucun point n'a été attribué.
+ */
+export function standing(scores, playerId) {
+  const me = scores.find((s) => s.playerId === playerId);
+  if (!me || !scores.some((s) => s.score > 0)) return null;
+  return {
+    rank: 1 + scores.filter((s) => s.score > me.score).length,
+    tied: scores.filter((s) => s.score === me.score).length,
+  };
+}
+
+/** « 1er », « 2nd », « 3ème »… suivi de « ex-aequo (N joueurs) » en cas d'égalité. */
+export function standingLabel({ rank, tied }) {
+  const place = rank === 1 ? '1er' : rank === 2 ? '2nd' : `${rank}ème`;
+  return tied > 1 ? `${place} ex-aequo (${tied}\u00a0joueurs)` : place; // pas de coupure « (2 | joueurs) »
+}
+
 export function fmtChrono(ms) {
   ms = Math.floor(ms); // l'offset d'horloge (rtt/2) peut être fractionnaire
   const m = Math.floor(ms / 60000);
@@ -35,6 +71,25 @@ export function setConnStatus(ok) {
     el.classList.toggle('conn-off', !ok);
   }
 }
+
+/**
+ * Garde l'écran allumé pendant la partie (smartphone posé sur la table, régie en main).
+ * Le verrou est relâché par le navigateur quand l'onglet passe en arrière-plan : on le
+ * redemande au retour. Sans support (ou hors HTTPS), on ignore silencieusement.
+ */
+let wakeLock = null;
+export async function keepScreenOn() {
+  if (!('wakeLock' in navigator) || document.visibilityState !== 'visible' || wakeLock) return;
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', () => { wakeLock = null; });
+  } catch {
+    wakeLock = null; // refusé (batterie faible, contexte non sécurisé…)
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && keepScreenOn.wanted) keepScreenOn();
+});
 
 /** Connexion WebSocket avec reconnexion auto (backoff exponentiel plafonné à 30 s). */
 export function connectLoop(net, onOpen) {
@@ -68,6 +123,7 @@ export function createGameState() {
     track: null,
     awarded: false,
     winner: null, // {playerId, name} du point de la manche courante
+    ko: [], // [{playerId, name}] mauvaises réponses : bloqués jusqu'à la fin de la manche
     buzzes: [],
     scoreboard: [],
     lobby: { expected: 0, players: [] },
@@ -83,6 +139,7 @@ export function applyServerState(state, s) {
   state.track = s.track;
   state.awarded = s.awarded;
   state.winner = s.winner || null;
+  state.ko = s.ko || [];
   state.buzzes = s.buzzes || [];
   state.scoreboard = s.scoreboard || [];
   state.lobby = s.lobby || { expected: 0, players: [] };
@@ -99,14 +156,18 @@ export function bindGameMessages(net, state, render) {
     state.round = msg.round;
     state.pausedAt = null;
     if (msg.phase === 'active' && msg.resumed) {
-      // Fin de pause : même manche, buzz conservés, chrono recalé (pause exclue).
+      // Fin de pause : même manche, chrono recalé (pause exclue). Les buzz sont effacés
+      // (les joueurs non KO peuvent rebuzzer), les KO restent bloqués.
       state.startedAt = msg.startedAt;
+      if (msg.buzzes) state.buzzes = msg.buzzes;
+      if (msg.ko) state.ko = msg.ko;
     } else if (msg.phase === 'active') {
       state.startedAt = msg.startedAt;
       state.endedAt = null;
       state.track = msg.track || null;
       state.awarded = false;
       state.winner = null;
+      state.ko = [];
       state.buzzes = [];
     } else if (msg.phase === 'paused') {
       state.startedAt = msg.startedAt;
@@ -119,6 +180,7 @@ export function bindGameMessages(net, state, render) {
       state.buzzes = [];
       state.awarded = false;
       state.winner = null;
+      state.ko = [];
     }
     render('round', msg);
   });
@@ -131,6 +193,12 @@ export function bindGameMessages(net, state, render) {
   net.on('buzzes', (msg) => {
     state.buzzes = msg.list;
     render();
+  });
+  net.on('ko', (msg) => {
+    if (!state.ko.some((k) => k.playerId === msg.playerId)) {
+      state.ko = [...state.ko, { playerId: msg.playerId, name: msg.name }];
+    }
+    render('ko', msg);
   });
   net.on('pointAwarded', (msg) => {
     state.awarded = true;

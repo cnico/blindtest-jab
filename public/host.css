@@ -41,13 +41,14 @@
 .btn-xl { padding: 1.1rem 1.5rem; font-size: 1.35rem; font-weight: 800; width: 100%; border-radius: 14px; }
 .btn-primary { background: var(--accent); }
 .btn-go { background: var(--go); color: #052e14; }
-.btn-stop { background: var(--stop); }
 .btn-pause { background: #f5a623; color: #3a2300; }
 .btn-secondary { background: var(--surface-2); border: 1px solid var(--border); color: var(--text); }
 .btn-ghost { background: transparent; border: 1px solid var(--border); color: var(--muted); font-weight: 600; }
 .btn-danger { background: var(--stop); }
 .btn-outline-danger { background: transparent; border: 1px solid rgba(239, 68, 68, 0.6); color: #fca5a5; }
 .btn-award { background: var(--gold); color: #3b2500; padding: 0.45rem 0.8rem; }
+.btn-ko { background: transparent; border: 1px solid rgba(239, 68, 68, 0.7); color: #fca5a5; padding: 0.45rem 0.8rem; }
+.btn-ko:hover:not(:disabled) { background: rgba(239, 68, 68, 0.15); }
 
 input {
   background: var(--bg);
@@ -67,7 +68,6 @@ label {
   font-weight: 600;
   color: var(--muted);
 }
-.opt { font-weight: 400; opacity: 0.7; }
 
 /* ----- connexion ------------------------------------------------------- */
 
@@ -176,8 +176,7 @@ label {
 [data-phase="paused"] .chrono { color: #f5a623; animation: blink 1.2s steps(2, start) infinite; }
 @keyframes blink { 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) { [data-phase="paused"] .chrono { animation: none; } }
-.live { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
-@media (max-width: 600px) { .live { grid-template-columns: 1fr; } }
+.live { display: flex; flex-direction: column; gap: 0.75rem; }
 
 .chrono {
   font-size: clamp(3rem, 9vw, 5.5rem);
@@ -188,15 +187,7 @@ label {
   color: var(--muted);
 }
 [data-phase="active"] .chrono { color: var(--text); }
-.now-playing {
-  margin: -0.4rem 0 0;
-  text-align: center;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
 .next { display: flex; flex-direction: column; gap: 0.75rem; }
-.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0.75rem; }
 
 /* ----- buzz ------------------------------------------------------------ */
 
@@ -212,8 +203,6 @@ label {
   animation: slide-in 0.2s ease-out;
 }
 .buzzes li.first { border-color: rgba(251, 191, 36, 0.55); }
-.buzzes li.clickable { cursor: pointer; }
-.buzzes li.clickable:hover { border-color: var(--gold); background: #222d4d; }
 .buzzes li.awarded { border-color: var(--go); background: rgba(34, 197, 94, 0.12); }
 
 .rank {
@@ -234,6 +223,19 @@ label {
 .delta { color: var(--muted); font-size: 0.9rem; white-space: nowrap; }
 .first .delta { color: var(--gold); font-weight: 700; }
 .won { color: #4ade80; font-weight: 800; }
+.row-actions { display: flex; gap: 0.4rem; flex-wrap: wrap; justify-content: flex-end; }
+.buzzes li.ko { opacity: 0.6; border-color: rgba(239, 68, 68, 0.5); }
+.buzzes li.ko .name { text-decoration: line-through; }
+.ko-tag { color: #fca5a5; font-weight: 700; font-size: 0.85rem; white-space: nowrap; }
+.ko-list {
+  margin: 0;
+  padding: 0.55rem 0.8rem;
+  border-radius: 10px;
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  color: #fecaca;
+  font-size: 0.85rem;
+}
 
 @keyframes slide-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 
@@ -274,6 +276,25 @@ label {
 .scores .pos { width: 2rem; color: var(--muted); }
 .scores .player .dot { display: inline-block; margin-right: 0.5rem; vertical-align: middle; }
 .scores tr.offline .player { color: var(--muted); }
+.scores .adj { width: 1%; white-space: nowrap; text-align: right; padding-left: 0.75rem; }
+.btn-adj {
+  min-width: 2.4rem;
+  padding: 0.3rem 0.5rem;
+  margin-left: 0.3rem;
+  font-size: 0.85rem;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.btn-adj:hover:not(:disabled) { color: var(--text); border-color: var(--accent); }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
 .dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; flex: none; }
 .dot-on { background: var(--go); }
 .dot-off { background: #4b5675; }
@@ -327,8 +348,77 @@ label {
 .modal-actions .btn { flex: 1; }
 @keyframes modal-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: none; } }
 
-@media (max-width: 600px) {
-  .bar { flex-wrap: wrap; gap: 0.5rem 1rem; padding-inline: 1rem; }
-  .bar-state { order: 3; flex-basis: 100%; justify-content: flex-start; }
-  .grid { padding-inline: 1rem; }
+/* Groupe des actions de manche (dans la carte sur grand écran). */
+.actions { display: flex; flex-direction: column; gap: 0.75rem; }
+.scores td.player { max-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ----- écrans tactiles : cibles d'au moins 44 px ------------------------ */
+
+@media (pointer: coarse) {
+  .btn { min-height: 2.75rem; }
+  .btn-adj { min-width: 2.75rem; min-height: 2.75rem; font-size: 1rem; }
+  input { min-height: 2.75rem; }
+}
+
+/* ----- smartphone -------------------------------------------------------- */
+
+@media (max-width: 699px) {
+  /* En-tête sur une seule ligne : logo, manche, phase, pastille de connexion. */
+  .bar { gap: 0.6rem; padding-inline: 0.85rem; padding-bottom: 0.55rem; }
+  .bar-logo { width: 2.1rem; height: 2.1rem; margin-right: 0; }
+  .bar-title .eyebrow { display: none; }
+  .bar-title strong { font-size: 0.95rem; }
+  .bar-state { justify-content: flex-end; gap: 0.5rem; }
+  .bar-round { font-size: 0.9rem; }
+  .bar .conn { font-size: 0; gap: 0; padding: 0.45rem; } /* pastille seule */
+  .bar-title strong, .bar-round, .phase { white-space: nowrap; }
+
+  .grid { padding: 0.75rem 0.75rem calc(7.5rem + env(safe-area-inset-bottom, 0px)); gap: 0.75rem; }
+  .card { padding: 0.9rem; border-radius: 12px; gap: 0.7rem; }
+  .round-card { gap: 0.4rem; }
+  .chrono { font-size: clamp(2.6rem, 15vw, 3.6rem); }
+  .hint { font-size: 0.85rem; }
+
+  /* Actions de manche : barre fixe en bas, à portée de pouce, au-dessus de la liste des buzz. */
+  .actions {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 20;
+    flex-direction: row;
+    align-items: stretch;
+    gap: 0.6rem;
+    padding: 0.7rem 0.75rem calc(0.7rem + env(safe-area-inset-bottom, 0px));
+    background: rgba(11, 17, 32, 0.96);
+    backdrop-filter: blur(8px);
+    border-top: 1px solid var(--border);
+    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.35);
+  }
+  .actions .next, .actions .live { flex: 2; }
+  .actions .btn-xl { height: 100%; min-height: 3.5rem; padding: 0.8rem 0.75rem; font-size: 1.2rem; }
+  #skip-inline { flex: 1; font-size: 0.85rem; line-height: 1.2; padding: 0.5rem; }
+
+  /* Lignes de buzz : nom et rang sur la 1re ligne, gros boutons +1 / KO en dessous. */
+  .buzzes li { flex-wrap: wrap; gap: 0.6rem 0.75rem; padding: 0.65rem 0.75rem; }
+  .row-actions { flex-basis: 100%; flex-wrap: nowrap; gap: 0.5rem; }
+  .row-actions .btn { min-height: 2.9rem; font-size: 1rem; }
+  .row-actions .btn-award { flex: 2; }
+  .row-actions .btn-ko { flex: 1; }
+  .ko-tag { flex-basis: 100%; }
+
+  /* Réglages : boutons pleine largeur. */
+  .danger-row { flex-direction: column; }
+  .danger-row .btn { width: 100%; }
+  .scores th, .scores td { padding-inline: 0.35rem; }
+  .scores .adj { padding-left: 0.25rem; }
+
+  .modal { padding: 1.25rem; }
+}
+
+/* Petits smartphones : le logo suffit à identifier la régie. */
+@media (max-width: 419px) {
+  .bar-title { display: none; }
+  .bar-state { justify-content: flex-start; }
+  .modal-actions .btn { min-height: 3rem; }
 }

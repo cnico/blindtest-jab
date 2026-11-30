@@ -55,7 +55,8 @@ The nginx container SHALL serve `public/` directly (full page statique, `try_fil
 and proxy only `/ws` to `app:3000` with WebSocket support: `proxy_http_version 1.1`,
 `proxy_set_header Upgrade $http_upgrade`, `proxy_set_header Connection "upgrade"`, long
 `proxy_read_timeout`/`proxy_send_timeout` (>= 1 h), so clients use `wss://<domaine>/ws`.
-Config: `deploy/nginx.conf`.
+Config: `deploy/nginx.conf`. Static files SHALL be served with `Cache-Control: no-cache` (also by the app in
+development) so browsers revalidate them and always load the current version of the pages.
 
 #### Scenario: WebSocket à travers nginx
 

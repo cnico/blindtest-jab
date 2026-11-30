@@ -242,6 +242,8 @@ async def handle_host_message(conn: Connection, msg: object) -> None:
         await manager.broadcast(game.pause_round())
     elif isinstance(msg, protocol.ResumeRoundMessage):
         await manager.broadcast(game.resume_round())
+    elif isinstance(msg, protocol.MarkKoMessage):
+        await manager.broadcast(game.mark_ko(msg.playerId))
     elif isinstance(msg, protocol.ResetRoundMessage):
         round_msg = game.reset_round()
         await manager.broadcast(round_msg)
@@ -256,8 +258,14 @@ async def handle_host_message(conn: Connection, msg: object) -> None:
         await manager.broadcast(game.scoreboard())
         await manager.broadcast(game.lobby())
         snapshot().schedule(game)
+    elif isinstance(msg, protocol.AdjustScoreMessage):
+        game.adjust_score(msg.playerId, msg.delta)
+        await manager.broadcast(game.scoreboard())
+        await manager.broadcast(game.lobby())
+        snapshot().schedule(game)
     elif isinstance(msg, protocol.ResetScoresMessage):
-        game.reset_scores()
+        await manager.broadcast(game.reset_scores())  # retour à la manche 1 (idle, round 0)
+        await manager.broadcast(protocol.buzzes_message([]))
         await manager.broadcast(game.scoreboard())
         await manager.broadcast(game.lobby())
         snapshot().schedule(game)
@@ -288,6 +296,16 @@ async def ws_endpoint(ws: WebSocket) -> None:
 
 # En développement local, l'app sert aussi la full page statique public/ (en production,
 # c'est nginx qui la sert et ne proxifie que /ws vers ce conteneur).
+class RevalidatedStaticFiles(StaticFiles):
+    """Statique avec `Cache-Control: no-cache` : le navigateur revalide chaque fichier (304 si
+    inchangé) au lieu de garder une ancienne version de la page ou des scripts en cache."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 public_dir = Path(__file__).resolve().parent.parent / "public"
 if public_dir.is_dir():
-    app.mount("/", StaticFiles(directory=public_dir, html=True), name="static")
+    app.mount("/", RevalidatedStaticFiles(directory=public_dir, html=True), name="static")

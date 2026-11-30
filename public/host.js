@@ -3,7 +3,7 @@
 import { Net } from './net.js';
 import {
   $, fmtChrono, fmtClock, toast, connectLoop, createGameState, applyServerState,
-  bindGameMessages, elapsed,
+  bindGameMessages, elapsed, keepScreenOn, allScores,
 } from './common.js';
 
 const CODE_KEY = 'blindtest.hostCode';
@@ -14,6 +14,9 @@ const state = {
   hostCode: sessionStorage.getItem(CODE_KEY) || '',
   awardedPlayerId: null, // gagnant : désigné localement, puis confirmé par `pointAwarded`
 };
+
+// Appareil avec souris / clavier (ordinateur) : on y mentionne les raccourcis clavier.
+const HAS_KEYBOARD = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
 const PHASE_LABEL = { idle: 'En attente', active: 'En cours', paused: 'En pause', ended: 'Terminée' };
 
@@ -30,6 +33,8 @@ function showLogin(error) {
 function showPanel() {
   $('#login').hidden = true;
   $('#panel').hidden = false;
+  keepScreenOn.wanted = true;
+  keepScreenOn();
 }
 
 // ----- rendu ---------------------------------------------------------------
@@ -60,32 +65,27 @@ function renderRound() {
   $('#start-btn').disabled = blocked;
   $('#skip-inline').hidden = !(blocked || paused);
 
-  const track = state.track && (state.track.title || state.track.url)
-    ? [state.track.title, state.track.url].filter(Boolean).join(' — ')
-    : '';
-  const np = $('#now-playing');
-  np.textContent = track ? `♪ ${track}` : '';
-  np.hidden = !track || state.phase === 'idle';
-
+  // Raccourcis clavier mentionnés seulement sur un appareil avec souris (pas sur smartphone).
+  const key = (k) => (HAS_KEYBOARD ? ` (${k})` : '');
   let hint = '';
   if (state.phase === 'idle') {
     hint = state.round === 0
-      ? 'Lance le morceau dans la salle puis clique sur « Lancer la manche » (raccourci : Espace).'
-      : 'Prépare le morceau suivant puis lance la manche (raccourci : Espace).';
+      ? `Lance le morceau dans la salle puis la manche${key('Espace')}.`
+      : `Prépare le morceau suivant puis lance la manche${key('Espace')}.`;
   } else if (active) {
-    hint = 'Les joueurs peuvent buzzer. Pause (P) pour écouter une réponse, Stop (Espace) pour terminer.';
+    hint = `Les joueurs peuvent buzzer. Pause${key('P ou Espace')} pour écouter une réponse.`;
   } else if (paused) {
     hint = state.buzzes.length
-      ? 'Joueurs bloqués. Bonne réponse : donne le point dans la liste. Mauvaise réponse : reprends la manche (P ou Espace), le chrono continue.'
-      : 'Joueurs bloqués. Reprends la manche (P ou Espace) : le chrono continue là où il s\'était arrêté.';
+      ? 'Bonne réponse : « +1 point ». Mauvaise : « KO ». Puis reprends : seuls les KO restent bloqués.'
+      : `Reprends la manche${key('P ou Espace')} : le chrono repart où il s'était arrêté.`;
   } else if (state.phase === 'ended') {
     if (state.awarded) {
       const w = state.winner?.name || (state.awardedPlayerId && nameOf(state.awardedPlayerId));
-      hint = w ? `Point attribué à ${w}. Tu peux lancer la manche suivante.` : 'Point attribué. Tu peux lancer la manche suivante.';
+      hint = w ? `Point attribué à ${w}.` : 'Point attribué.';
     } else if (state.buzzes.length) {
-      hint = 'Pour lancer la manche suivante, donne le point au joueur qui a la bonne réponse (liste ci-dessous) ou passe la manche.';
+      hint = 'Donne le point dans la liste des buzz ou passe la manche.';
     } else {
-      hint = 'Personne n\'a buzzé : passe la manche pour pouvoir lancer la suivante.';
+      hint = 'Personne n\'a buzzé : passe la manche pour lancer la suivante.';
     }
   }
   $('#round-hint').textContent = hint;
@@ -104,10 +104,11 @@ function renderBuzzes() {
   $('#buzz-empty').textContent = state.phase === 'active'
     ? 'En attente des buzz…'
     : 'Aucun buzz pour le moment.';
-  $('#skip-btn').hidden = !((state.phase === 'ended' || state.phase === 'paused') && !state.awarded);
 
   const canAward = (state.phase === 'ended' || state.phase === 'paused')
     && !state.awarded && state.awardedPlayerId == null;
+  const canKo = state.phase === 'paused' && !state.awarded && state.awardedPlayerId == null;
+  const isKo = (id) => state.ko.some((k) => k.playerId === id);
   const first = state.buzzes.length ? state.buzzes[0].at : 0;
   state.buzzes.forEach((b, i) => {
     const li = document.createElement('li');
@@ -120,17 +121,36 @@ function renderBuzzes() {
     const delta = el('span', 'delta tabular', i === 0 ? 'premier' : `+${b.at - first} ms`);
     li.append(rank, who, delta);
 
-    if (canAward) {
-      const btn = el('button', 'btn btn-award', '+1 point');
-      btn.type = 'button';
-      li.classList.add('clickable');
-      li.addEventListener('click', () => award(b.playerId)); // ligne entière cliquable
-      li.append(btn);
+    if (isKo(b.playerId)) {
+      li.classList.add('ko');
+      li.append(el('span', 'ko-tag', '✗ Mauvaise réponse'));
+    } else if (canAward) {
+      const actions = el('span', 'row-actions');
+      const plus = el('button', 'btn btn-award', '+1 point');
+      plus.type = 'button';
+      plus.addEventListener('click', () => award(b.playerId));
+      actions.append(plus);
+      if (canKo) {
+        const ko = el('button', 'btn btn-ko', '✗ KO');
+        ko.type = 'button';
+        ko.title = 'Mauvaise réponse : bloqué jusqu\'à la fin de la manche';
+        ko.addEventListener('click', () => net.send({ type: 'markKo', playerId: b.playerId }));
+        actions.append(ko);
+      }
+      li.append(actions);
     } else if (state.awardedPlayerId === b.playerId) {
       li.append(el('span', 'won', '✓ +1'));
     }
     ol.append(li);
   });
+
+  // Joueurs KO dont le buzz a été effacé à la reprise : rappel sous la liste.
+  const hiddenKo = state.ko.filter((k) => !state.buzzes.some((b) => b.playerId === k.playerId));
+  const koList = $('#ko-list');
+  koList.hidden = hiddenKo.length === 0;
+  koList.textContent = hiddenKo.length
+    ? `Mauvaise réponse, bloqués jusqu'à la fin de la manche : ${hiddenKo.map((k) => k.name).join(', ')}`
+    : '';
 }
 
 function renderPlayers() {
@@ -149,21 +169,39 @@ function renderPlayers() {
     ? `Minimum ${players.length} (joueurs inscrits). Au-delà du nombre attendu, les nouveaux joueurs sont refusés.`
     : 'Au-delà de ce nombre, les nouveaux joueurs sont refusés.';
 
-  // Le scoreboard est trié par le serveur ; on le complète avec le lobby s'il est en retard.
-  const rows = state.scoreboard.length ? state.scoreboard
-    : players.map((p) => ({ playerId: p.id, name: p.name, score: p.score, online: p.online }));
+  const ranked = allScores(state); // scoreboard complété avec les joueurs arrivés depuis
+  const rankById = new Map(ranked.map((s, i) => [s.playerId, i + 1]));
+  // Pendant une correction de score, l'ordre des lignes est figé : sinon le tri déplacerait
+  // les boutons −1 / +1 sous le pointeur et le clic suivant viserait un autre joueur.
+  const rows = frozenOrder ? sortByFrozenOrder(ranked) : ranked;
+  frozenOrder = frozenOrder ? rows.map((s) => s.playerId) : null;
   const onlineById = new Map(players.map((p) => [p.id, p.online]));
   const tb = $('#scores-body');
   tb.replaceChildren();
   $('#scores-empty').hidden = rows.length > 0;
   rows.forEach((s, i) => {
     const tr = document.createElement('tr');
+    tr.dataset.playerId = s.playerId;
     const isOnline = onlineById.has(s.playerId) ? onlineById.get(s.playerId) : s.online;
     if (!isOnline) tr.classList.add('offline');
     const name = el('td', 'player');
     name.append(el('span', `dot ${isOnline ? 'dot-on' : 'dot-off'}`), el('span', '', s.name));
     name.title = isOnline ? 'en ligne' : 'hors ligne';
-    tr.append(el('td', 'pos tabular', String(i + 1)), name, el('td', 'num tabular', String(s.score)));
+    // Correction manuelle du score, possible à tout moment de la partie.
+    const adj = el('td', 'adj');
+    const minus = el('button', 'btn btn-adj', '−1');
+    minus.type = 'button';
+    minus.disabled = s.score <= 0;
+    minus.title = `Retirer un point à ${s.name}`;
+    minus.setAttribute('aria-label', minus.title);
+    minus.addEventListener('click', () => adjustScore(s.playerId, -1));
+    const plus = el('button', 'btn btn-adj', '+1');
+    plus.type = 'button';
+    plus.title = `Ajouter un point à ${s.name}`;
+    plus.setAttribute('aria-label', plus.title);
+    plus.addEventListener('click', () => adjustScore(s.playerId, 1));
+    adj.append(minus, plus);
+    tr.append(el('td', 'pos tabular', String(rankById.get(s.playerId) ?? i + 1)), name, el('td', 'num tabular', String(s.score)), adj);
     tb.append(tr);
   });
 
@@ -230,14 +268,53 @@ net.on('gameReset', () => {}); // destiné aux joueurs ; la régie reçoit lobby
 
 // ----- actions -------------------------------------------------------------
 
+function adjustScore(playerId, delta) {
+  freezeRowOrder();
+  net.send({ type: 'adjustScore', playerId, delta });
+}
+
+// ----- ordre figé du tableau des joueurs pendant les corrections ----------
+
+let frozenOrder = null; // [playerId] dans l'ordre affiché, ou null (tri normal)
+let unfreezeTimer = null;
+let mouseInTable = false;
+
+function displayedOrder() {
+  return [...document.querySelectorAll('#scores-body tr')].map((tr) => tr.dataset.playerId);
+}
+
+function sortByFrozenOrder(list) {
+  const pos = new Map(frozenOrder.map((id, i) => [id, i]));
+  const at = (s) => (pos.has(s.playerId) ? pos.get(s.playerId) : Infinity); // nouveaux à la fin
+  return [...list].sort((a, b) => at(a) - at(b));
+}
+
+function freezeRowOrder() {
+  if (!frozenOrder) frozenOrder = displayedOrder();
+  scheduleUnfreeze(2500); // tri rétabli 2,5 s après la dernière correction
+}
+
+function scheduleUnfreeze(delay) {
+  clearTimeout(unfreezeTimer);
+  unfreezeTimer = setTimeout(() => {
+    if (mouseInTable) return; // souris encore sur le tableau : on attend qu'elle en sorte
+    frozenOrder = null;
+    renderPlayers();
+  }, delay);
+}
+
+// À la souris : le tableau reste figé tant que le pointeur est dessus.
+$('#scores-table').addEventListener('pointerenter', (ev) => {
+  if (ev.pointerType === 'mouse') mouseInTable = true;
+});
+$('#scores-table').addEventListener('pointerleave', (ev) => {
+  if (ev.pointerType !== 'mouse') return;
+  mouseInTable = false;
+  if (frozenOrder) scheduleUnfreeze(600);
+});
+
 function startRound() {
-  const title = $('#track-title').value.trim();
-  const url = $('#track-url').value.trim();
-  const msg = { type: 'startRound' };
-  if (title || url) msg.track = { title: title || undefined, url: url || undefined };
-  net.send(msg);
-  $('#track-title').value = '';
-  $('#track-url').value = '';
+  net.send({ type: 'startRound' });
 }
 
 function award(playerId) {
@@ -256,10 +333,8 @@ $('#login-form').addEventListener('submit', (ev) => {
 });
 
 $('#start-btn').addEventListener('click', startRound);
-$('#end-btn').addEventListener('click', () => net.send({ type: 'endRound' }));
 $('#pause-btn').addEventListener('click', () => net.send({ type: 'pauseRound' }));
 $('#resume-btn').addEventListener('click', () => net.send({ type: 'resumeRound' }));
-$('#skip-btn').addEventListener('click', () => net.send({ type: 'resetRound' }));
 $('#skip-inline').addEventListener('click', () => net.send({ type: 'resetRound' }));
 
 $('#expected-form').addEventListener('submit', (ev) => {
@@ -279,7 +354,7 @@ $('#expected-form').addEventListener('submit', (ev) => {
 });
 
 // Raccourcis (hors saisie dans un champ) :
-//   Espace : lancer / terminer la manche, ou la reprendre si elle est en pause ;
+//   Espace : lancer la manche, la mettre en pause, ou la reprendre ;
 //   P      : mettre en pause / reprendre.
 document.addEventListener('keydown', (ev) => {
   if (!['Space', 'KeyP'].includes(ev.code) || ev.repeat || $('#panel').hidden || dialog.open) return;
@@ -287,9 +362,8 @@ document.addEventListener('keydown', (ev) => {
   if (t instanceof HTMLInputElement || (ev.code === 'Space' && t instanceof HTMLButtonElement)) return;
   ev.preventDefault();
   if (state.phase === 'paused') net.send({ type: 'resumeRound' });
-  else if (ev.code === 'KeyP') { if (state.phase === 'active') net.send({ type: 'pauseRound' }); }
-  else if (state.phase === 'active') net.send({ type: 'endRound' });
-  else if (!$('#start-btn').disabled) startRound();
+  else if (state.phase === 'active') net.send({ type: 'pauseRound' });
+  else if (ev.code === 'Space' && !$('#start-btn').disabled) startRound();
 });
 
 // Actions destructrices : double validation dans une fenêtre modale (pas de confirm() natif).
@@ -324,14 +398,14 @@ function closeConfirm() {
   if (dialog.open) dialog.close();
 }
 $('#new-game-btn').addEventListener('click', () => askConfirm({
-  title: 'Lancer une nouvelle partie ?',
+  title: 'Lancer une nouvelle partie\u00a0?',
   text: 'Tous les joueurs seront déconnectés et les scores perdus. Le nombre de joueurs attendus est conservé.',
   label: 'Nouvelle partie',
   action: () => net.send({ type: 'newGame' }),
 }));
 $('#reset-scores-btn').addEventListener('click', () => askConfirm({
-  title: 'Remettre les scores à zéro ?',
-  text: 'Tous les scores repartent à 0. Les joueurs restent connectés et la manche en cours n\'est pas touchée.',
+  title: 'Remettre les scores à zéro\u00a0?',
+  text: 'Tous les scores repartent à 0 et la partie repart à la manche 1 (une manche en cours est annulée). Les joueurs restent connectés.',
   label: 'Remettre à zéro',
   action: () => net.send({ type: 'resetScores' }),
 }));

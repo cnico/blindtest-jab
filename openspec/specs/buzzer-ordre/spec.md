@@ -12,7 +12,25 @@ l'animateur voie précisément qui a appuyé en premier, deuxième, etc.
 
 The system SHALL accept only the first `{type:"buzz"}` of each player while the phase is
 `active`, and SHALL ignore any further buzz from the same player in the same round
-(idempotent, no error). The client disables its button after buzzing.
+(idempotent, no error). The client disables its button after buzzing. Exception: when the
+host resumes a paused round, the buzz list is cleared and players who are not KO may buzz
+again (see `manche-chrono`).
+
+### Requirement: Joueur KO (mauvaise réponse)
+
+While the round is `paused`, the system SHALL let the host send `{type:"markKo", playerId}`
+for a player who has buzzed in the current round. The player is added to the round's KO list
+and the server broadcasts `{type:"ko", round, playerId, name}` to all clients. A KO player's
+buzzes SHALL be ignored until the end of the round, and a KO player cannot be awarded the
+point (`error/player_ko`). Errors: outside `paused` → `not_paused`; player who has not
+buzzed → `bad_message`; already KO → `already_ko`. The KO list (`ko: [{playerId, name}]`)
+is part of the state sent in `welcome` and is cleared when a new round starts or the round is
+skipped.
+
+#### Scenario: Mauvaise réponse puis reprise
+
+- **WHEN** Léa and Bob buzzed, the host pauses, marks Léa KO and resumes the round
+- **THEN** Léa's buzzes are ignored until the end of the round while Bob can buzz again
 
 #### Scenario: Double appui rapide
 

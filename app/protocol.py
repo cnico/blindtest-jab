@@ -57,6 +57,13 @@ class ResumeRoundMessage(BaseModel):
     type: Literal["resumeRound"]
 
 
+class MarkKoMessage(BaseModel):
+    """Mauvaise réponse d'un joueur qui a buzzé (pendant la pause)."""
+
+    type: Literal["markKo"]
+    playerId: str
+
+
 class ResetRoundMessage(BaseModel):
     type: Literal["resetRound"]
 
@@ -64,6 +71,14 @@ class ResetRoundMessage(BaseModel):
 class AwardMessage(BaseModel):
     type: Literal["award"]
     playerId: str
+
+
+class AdjustScoreMessage(BaseModel):
+    """Correction manuelle du score par l'animateur : +1 ou -1 point."""
+
+    type: Literal["adjustScore"]
+    playerId: str
+    delta: Literal[1, -1]
 
 
 class ResetScoresMessage(BaseModel):
@@ -84,8 +99,10 @@ ClientMessage = RootModel[
         | EndRoundMessage
         | PauseRoundMessage
         | ResumeRoundMessage
+        | MarkKoMessage
         | ResetRoundMessage
         | AwardMessage
+        | AdjustScoreMessage
         | ResetScoresMessage
         | NewGameMessage,
         Field(discriminator="type"),
@@ -100,8 +117,10 @@ HOST_ONLY_TYPES = frozenset(
         "endRound",
         "pauseRound",
         "resumeRound",
+        "markKo",
         "resetRound",
         "award",
+        "adjustScore",
         "resetScores",
         "newGame",
     }

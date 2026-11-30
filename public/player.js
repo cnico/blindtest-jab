@@ -2,8 +2,8 @@
 
 import { Net } from './net.js';
 import {
-  $, fmtChrono, fmtClock, toast, connectLoop, createGameState, applyServerState,
-  bindGameMessages, elapsed,
+  $, ptsLabel, fmtChrono, fmtClock, toast, connectLoop, createGameState, applyServerState,
+  bindGameMessages, elapsed, keepScreenOn, allScores, standing, standingLabel,
 } from './common.js';
 
 const TOKEN_KEY = 'blindtest.token';
@@ -31,6 +31,8 @@ function showJoin(message) {
 function showGame() {
   $('#join').hidden = true;
   $('#game').hidden = false;
+  keepScreenOn.wanted = true;
+  keepScreenOn();
   $('#me-name').textContent = state.name;
 }
 
@@ -45,10 +47,13 @@ function render(event, msg) {
   const mine = myBuzz();
   const buzzed = state.buzzed || !!mine;
   const rank = mine ? state.buzzes.indexOf(mine) + 1 : null;
+  const isKo = state.ko.some((k) => k.playerId === state.id);
+  const KO_TEXT = 'Mauvaise réponse, vous rejouerez à la prochaine manche';
 
   let mode = 'idle';
-  if (state.phase === 'active') mode = buzzed ? 'buzzed' : 'active';
-  else if (state.phase === 'paused') mode = 'paused';
+  if (state.phase === 'active') mode = isKo ? 'ko' : buzzed ? 'buzzed' : 'active';
+  // KO : message affiché dès le clic de l'animateur, pendant la pause comme après.
+  else if (state.phase === 'paused') mode = isKo ? 'ko' : 'paused';
   else if (state.phase === 'ended') mode = 'ended';
   document.body.className = `player is-${mode}`;
 
@@ -57,8 +62,12 @@ function render(event, msg) {
   const status = $('#status');
   const label = $('#buzzer-label');
   if (mode === 'active') {
-    status.textContent = 'À vos buzzers !';
+    status.textContent = 'À vos buzzers\u00a0!';
     label.textContent = 'BUZZ';
+  } else if (mode === 'ko') {
+    // Mis KO par l'animateur pendant la pause : bloqué jusqu'à la fin de la manche.
+    status.textContent = KO_TEXT;
+    label.textContent = 'KO';
   } else if (mode === 'buzzed') {
     status.textContent = rank ? `Buzz enregistré — ${ordinal(rank)}` : 'Buzz envoyé…';
     label.textContent = rank ? ordinal(rank) : '✓';
@@ -70,10 +79,11 @@ function render(event, msg) {
   } else if (mode === 'ended') {
     if (state.winner) {
       status.textContent = state.winner.playerId === state.id
-        ? 'Tu gagnes le point !'
+        ? 'Tu gagnes le point\u00a0!'
         : `Point pour ${state.winner.name}`;
     } else {
-      status.textContent = mine ? `Manche terminée — tu étais ${ordinal(rank)}` : 'Manche terminée';
+      status.textContent = isKo ? KO_TEXT
+        : mine ? `Manche terminée — tu étais ${ordinal(rank)}` : 'Manche terminée';
     }
     label.textContent = 'STOP';
   } else {
@@ -84,13 +94,19 @@ function render(event, msg) {
   label.classList.toggle('small', label.textContent.length > 5);
 
   const buzzer = $('#buzzer');
-  buzzer.disabled = !(state.phase === 'active' && !buzzed && state.role === 'player');
+  buzzer.disabled = !(state.phase === 'active' && !buzzed && !isKo && state.role === 'player');
 
   $('#buzz-info').textContent = mine ? `Ton buzz : ${fmtClock(mine.at)}` : '';
 
-  const me = state.scoreboard.find((s) => s.playerId === state.id);
+  const scores = allScores(state);
+  const me = scores.find((s) => s.playerId === state.id);
   const score = me ? me.score : 0;
   $('#score').textContent = String(score);
+  $('#score-label').textContent = ptsLabel(score);
+  // Classement : affiché seulement une fois qu'au moins un point a été attribué.
+  const place = standing(scores, state.id);
+  $('#rank').hidden = !place;
+  $('#rank').textContent = place ? standingLabel(place) : '';
   if (event === 'pointAwarded') announcePoint(msg);
 
   renderChrono();
@@ -112,8 +128,8 @@ function announcePoint(msg) {
   const el = $('#point-flash');
   const me = msg.playerId === state.id;
   el.classList.toggle('mine', me);
-  $('#point-flash-title').textContent = me ? '+1 point !' : `Point pour ${msg.name}`;
-  $('#point-flash-sub').textContent = me ? 'Bravo, bonne réponse !' : 'Bonne réponse !';
+  $('#point-flash-title').textContent = me ? '+1 point\u00a0!' : `Point pour ${msg.name}`;
+  $('#point-flash-sub').textContent = me ? 'Bravo, bonne réponse\u00a0!' : 'Bonne réponse\u00a0!';
   el.hidden = false;
   if (flashTimer) clearTimeout(flashTimer);
   flashTimer = setTimeout(() => { el.hidden = true; }, 3500);
@@ -126,6 +142,11 @@ bindGameMessages(net, state, (event, msg) => {
   // Nouvelle manche ou retour en attente : buzzer réarmé (pas sur pause / reprise).
   if (event === 'round' && (msg.phase === 'idle' || (msg.phase === 'active' && !msg.resumed))) {
     state.buzzed = false;
+  }
+  // Reprise après pause : on se fie à la liste du serveur. Un buzz envoyé au moment même de
+  // la pause a été ignoré par le serveur et ne doit pas bloquer le buzzer pour la manche.
+  if (event === 'round' && msg.phase === 'active' && msg.resumed) {
+    state.buzzed = state.buzzes.some((b) => b.playerId === state.id);
   }
   if (event === 'buzz' && msg.playerId === state.id) state.buzzed = true;
   render(event, msg);
