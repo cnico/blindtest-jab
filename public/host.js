@@ -213,8 +213,10 @@ function renderPlayers() {
   });
 
   const input = $('#expected-input');
-  input.min = String(Math.max(1, players.length));
   if (document.activeElement !== input) input.value = state.lobby.expected > 0 ? state.lobby.expected : '';
+  const base = state.lobby.expected || players.length;
+  $('#expected-minus').disabled = base <= minExpected();
+  $('#expected-plus').disabled = base >= MAX_EXPECTED;
 }
 
 function renderChrono() {
@@ -346,20 +348,41 @@ $('#pause-btn').addEventListener('click', () => net.send({ type: 'pauseRound' })
 $('#resume-btn').addEventListener('click', () => net.send({ type: 'resumeRound' }));
 $('#skip-inline').addEventListener('click', () => net.send({ type: 'resetRound' }));
 
+// Nombre de joueurs attendus : appliqué dès le tap sur − / +, ou à la validation de la saisie.
+const MAX_EXPECTED = 64;
+function minExpected() {
+  return Math.max(1, state.lobby.players.length); // jamais sous le nombre d'inscrits
+}
+function setExpected(count) {
+  if (!(count >= 1 && count <= MAX_EXPECTED)) {
+    toast(`Le nombre de joueurs attendus doit être entre 1 et ${MAX_EXPECTED}.`);
+  } else if (count < state.lobby.players.length) {
+    toast(`Impossible de descendre sous ${state.lobby.players.length} : des joueurs sont déjà inscrits.`);
+  } else if (count !== state.lobby.expected) {
+    net.send({ type: 'setExpectedPlayers', count });
+    state.lobby = { ...state.lobby, expected: count }; // affichage immédiat, confirmé par `lobby`
+  }
+  renderPlayers();
+}
+function stepExpected(delta) {
+  // Non défini : on part du nombre d'inscrits (+ ouvre une place, − est sans effet).
+  const base = state.lobby.expected || state.lobby.players.length;
+  setExpected(Math.min(MAX_EXPECTED, Math.max(minExpected(), base + delta)));
+}
+$('#expected-minus').addEventListener('click', () => stepExpected(-1));
+$('#expected-plus').addEventListener('click', () => stepExpected(1));
+const expectedInput = $('#expected-input');
+expectedInput.addEventListener('focus', () => expectedInput.select());
+// Sortie du champ : affiche la valeur réellement retenue (saisie refusée = valeur précédente).
+expectedInput.addEventListener('blur', () => setTimeout(renderPlayers, 0));
+expectedInput.addEventListener('change', () => {
+  const raw = expectedInput.value.trim();
+  if (raw === '') { renderPlayers(); return; } // champ vidé : on revient à la valeur actuelle
+  setExpected(/^\d+$/.test(raw) ? Number(raw) : NaN);
+});
 $('#expected-form').addEventListener('submit', (ev) => {
   ev.preventDefault();
-  const count = parseInt($('#expected-input').value, 10);
-  if (!(count >= 1 && count <= 64)) {
-    toast('Le nombre de joueurs attendus doit être entre 1 et 64.');
-    return;
-  }
-  if (count < state.lobby.players.length) {
-    toast(`Impossible de descendre sous ${state.lobby.players.length} : des joueurs sont déjà inscrits.`);
-    $('#expected-input').value = state.lobby.expected || '';
-    return;
-  }
-  net.send({ type: 'setExpectedPlayers', count });
-  $('#expected-input').blur();
+  expectedInput.blur(); // déclenche `change` (Entrée / « OK » du clavier mobile)
 });
 
 // Raccourcis (hors saisie dans un champ) :

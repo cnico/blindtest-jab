@@ -41,7 +41,11 @@
       <span class="conn conn-off" title="État de la connexion">connexion…</span>
       <button id="logout-btn" type="button" class="btn btn-ghost btn-logout"
               title="Se déconnecter et libérer la régie" aria-label="Se déconnecter et libérer la régie">
-        <span aria-hidden="true">⏻</span><span class="logout-label">Déconnecter</span>
+        <!-- Icône en SVG : le caractère ⏻ manque dans les polices de nombreux appareils -->
+        <svg class="icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
+             fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+          <path d="M12 3v8"/><path d="M6.4 6.6a8 8 0 1 0 11.2 0"/>
+        </svg><span class="logout-label">Déconnecter</span>
       </button>
     </header>
 
@@ -87,7 +91,6 @@
             <h2>Joueurs</h2>
             <span class="count tabular" id="player-count">0</span>
           </div>
-          <p class="lobby-full" id="lobby-full" hidden>Partie complète : les nouveaux joueurs sont refusés. Augmente le nombre attendu pour ouvrir des places.</p>
           <table class="scores" id="scores-table">
             <thead><tr><th>#</th><th>Joueur</th><th class="num">Points</th><th class="adj"><span class="sr-only">Corriger ou retirer</span></th></tr></thead>
             <tbody id="scores-body"></tbody>
@@ -97,13 +100,18 @@
 
         <section class="card">
           <h2>Réglages de la partie</h2>
-          <form class="inline expected-form" id="expected-form" novalidate>
-            <label>Joueurs attendus
-              <input id="expected-input" type="number" min="1" max="64" inputmode="numeric">
-            </label>
-            <button type="submit" class="btn btn-secondary">Définir</button>
+          <!-- Nombre de joueurs attendus : boutons − / + (appliqué tout de suite) ou saisie -->
+          <form class="expected-form" id="expected-form" novalidate>
+            <label for="expected-input" id="expected-label">Joueurs attendus</label>
+            <div class="stepper" role="group" aria-labelledby="expected-label">
+              <button type="button" class="btn stepper-btn" id="expected-minus" aria-label="Un joueur attendu de moins">−</button>
+              <input id="expected-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2"
+                     enterkeyhint="done" autocomplete="off" placeholder="–">
+              <button type="button" class="btn stepper-btn" id="expected-plus" aria-label="Un joueur attendu de plus">+</button>
+            </div>
           </form>
           <p class="help" id="expected-help"></p>
+          <p class="lobby-full" id="lobby-full" hidden>Partie complète : les nouveaux joueurs sont refusés. Augmente le nombre attendu pour ouvrir des places.</p>
 
           <!-- Lien de connexion des joueurs : l'URL de la partie, avec son QR code -->
           <div class="join-link">

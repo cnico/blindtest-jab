@@ -63,13 +63,28 @@ resume, the KO players are recalled below the (cleared) buzz list.
 The page SHALL ask for the host code first, then display: a control to set the expected
 player count, and the live list of players (name, online/offline badge, score). The
 expected-count input SHALL not go below the number of registered players and SHALL say so;
-when the game is full, the page SHALL show a « partie complète » notice explaining that raising
-the count opens new places.
+when the game is full, the « Réglages de la partie » card SHALL show, under the expected-count
+control, a « partie complète » notice explaining that raising the count opens new places.
+
+### Requirement: Saisie du nombre de joueurs attendus
+
+The expected count SHALL be set with a stepper « − » [nombre] « + » with large touch targets
+(at least 48 px), applied immediately on each tap (no « Définir » button). « − » SHALL be
+disabled at the number of registered players (minimum 1) and « + » at 64. The number SHALL also
+be editable with the numeric keyboard (`inputmode="numeric"`, font size ≥ 16 px so iOS does not
+zoom), applied on Enter / « OK » or when leaving the field; an invalid or too low value is
+refused with a toast and the field shows the current value again. When no count is set yet,
+« + » starts from the number of registered players.
+
+#### Scenario: Ouvrir une place depuis un smartphone
+
+- **WHEN** 2 players are registered with 2 expected, and the host taps « + »
+- **THEN** the count becomes 3 at once (player counter « 2 / 3 ») and a new player can join
 
 ### Requirement: Lien et QR code de connexion joueur
 
-The « Réglages de la partie » card SHALL show a narrow expected-count input (about 6 characters)
-and, below it, the text « Lien connexion joueur » as a link whose target is the game URL (the
+The « Réglages de la partie » card SHALL show the expected-count control (see « Saisie du
+nombre de joueurs attendus ») and, below it, the text « Lien connexion joueur » as a link whose target is the game URL (the
 player page, i.e. the régie URL without `animateur/`), with a QR code thumbnail of that same URL
 facing it. The QR code SHALL be produced by `GET /qr.svg?url=<game URL>` (SVG, http(s) URLs only,
 at most 300 characters, otherwise 400/422). Clicking the thumbnail SHALL open a modal with a

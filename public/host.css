@@ -108,6 +108,7 @@ label {
 }
 .btn-logout { flex: none; display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.45rem 0.8rem; }
 .btn-logout:hover { color: var(--text); border-color: var(--muted); }
+.btn-logout .icon { flex: none; display: block; }
 
 /* ----- barre ----------------------------------------------------------- */
 
@@ -310,10 +311,31 @@ label {
 
 /* ----- réglages -------------------------------------------------------- */
 
-.inline { display: flex; gap: 0.5rem; align-items: end; }
-.inline label { flex: 1; }
-.expected-form label { flex: none; }
-.expected-form input { width: 6rem; text-align: center; }
+.expected-form { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.stepper { display: flex; align-items: stretch; flex: none; }
+.stepper-btn {
+  width: 3rem;
+  min-height: 3rem;
+  padding: 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  touch-action: manipulation; /* pas de zoom au double appui */
+}
+.stepper-btn:first-child { border-radius: 10px 0 0 10px; }
+.stepper-btn:last-child { border-radius: 0 10px 10px 0; }
+.stepper-btn:disabled { opacity: 0.35; }
+.stepper input {
+  width: 3.5rem;
+  border-radius: 0;
+  border-inline: none;
+  text-align: center;
+  font-size: 1.35rem; /* ≥ 16 px : pas de zoom automatique d'iOS au focus */
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
 
 .join-link {
   display: flex;
