@@ -23,6 +23,13 @@ On receiving `{type:"gameReset"}`, the page SHALL delete the stored `token`, SHA
 auto-reconnect with it, and SHALL show the name form again with the message
 « L'animateur a lancé une nouvelle partie ».
 
+### Requirement: Joueur retiré par l'animateur
+
+On receiving `playerRemoved` for its own `playerId`, or `error/removed` when reconnecting, the
+page SHALL delete the stored `token` and show the name form with the message « L'animateur t'a
+retiré de la partie. Tu peux la rejoindre à nouveau s'il reste une place. ». When another
+player is removed, the page SHALL drop them from its scores and ranking.
+
 ### Requirement: Écran maintenu allumé
 
 Once the player has joined, the page SHALL ask the browser to keep the screen on (Screen Wake

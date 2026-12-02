@@ -27,7 +27,7 @@ Le projet est entièrement spécifié au format OpenSpec :
 
 ```
 blindtest-app/
-├── pyproject.toml / uv.lock   # deps Python (uv) : fastapi, uvicorn[standard]
+├── pyproject.toml / uv.lock   # deps Python (uv) : fastapi, uvicorn[standard], segno (QR code)
 ├── app/                       # backend : main.py (FastAPI + /ws), game.py, protocol.py, snapshot.py
 ├── public/                    # 100 % statique, aucun build :
 │                              #   index.html + player.js/css (joueur), animateur/ + host.js/css (régie),

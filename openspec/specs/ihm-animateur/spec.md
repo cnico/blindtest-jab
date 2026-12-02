@@ -66,6 +66,23 @@ expected-count input SHALL not go below the number of registered players and SHA
 when the game is full, the page SHALL show a « partie complète » notice explaining that raising
 the count opens new places.
 
+### Requirement: Lien et QR code de connexion joueur
+
+The « Réglages de la partie » card SHALL show a narrow expected-count input (about 6 characters)
+and, below it, the text « Lien connexion joueur » as a link whose target is the game URL (the
+player page, i.e. the régie URL without `animateur/`), with a QR code thumbnail of that same URL
+facing it. The QR code SHALL be produced by `GET /qr.svg?url=<game URL>` (SVG, http(s) URLs only,
+at most 300 characters, otherwise 400/422). Clicking the thumbnail SHALL open a modal with a
+large QR code and the URL, to be scanned by the players; « Fermer », Escape or a click on the
+backdrop close it.
+
+#### Scenario: Les joueurs scannent le QR code
+
+- **WHEN** the host opens the régie at `https://blindtest.example.fr/animateur/` and clicks the
+  QR thumbnail
+- **THEN** a large QR code encoding `https://blindtest.example.fr/` is shown, and the « Lien
+  connexion joueur » link opens that same page
+
 ### Requirement: Contrôles de manche et chrono
 
 The page SHALL provide: a start-round button (without track inputs), a large
@@ -122,6 +139,51 @@ last adjustment, or when the mouse leaves the table.
 - **WHEN** Bob and Léa both have 2 points, Bob is on the first row, and the host clicks « −1 »
   twice at the same place on Bob's row
 - **THEN** Bob loses 2 points, Léa keeps hers, and the table re-sorts afterwards
+
+### Requirement: Déconnexion de la régie
+
+The header SHALL show a « Déconnecter » button (power icon only on small screens). Clicking it
+sends `{type:"logout"}`, forgets the stored host code and returns to the login screen with an
+information message; the régie is then free for another host. The game itself is unaffected.
+
+#### Scenario: Passer la main à un autre animateur
+
+- **WHEN** the host clicks « Déconnecter »
+- **THEN** the login screen shows « la régie est libre pour un autre animateur » and another
+  device can open the régie with the code, finding the game where it was left
+
+### Requirement: Déconnexion automatique après inactivité
+
+The page SHALL track host activity (pointer, touch, keyboard, wheel, scroll). After 10 minutes
+without activity it SHALL open a warning modal with a live countdown to the logout and two
+buttons, « Se déconnecter » and « Rester connecté » (also Escape or a click on the backdrop).
+After 15 minutes without activity the host SHALL be logged out as with the button, with a
+message saying it was automatic. Elapsed time is computed from the clock, so a page that was
+asleep or throttled logs out immediately on wake-up if the delay has passed.
+
+#### Scenario: Avertissement puis maintien
+
+- **WHEN** the host has not touched the régie for 10 minutes
+- **THEN** the warning shows « Déconnexion dans 5:00 » counting down, and « Rester connecté »
+  closes it and restarts the 15-minute delay
+
+#### Scenario: Déconnexion automatique
+
+- **WHEN** 15 minutes pass without activity
+- **THEN** the régie is released and the login screen explains the automatic logout
+
+### Requirement: Retrait d'un joueur avec confirmation
+
+Each row of the players table SHALL have a « ✕ » button (after « −1 » / « +1 ») to remove the
+player. It opens the same confirmation modal as « Nouvelle partie » (Annuler focused, Escape,
+backdrop click or 10 s without answer cancel) titled « Retirer <nom> de la partie ? », stating
+that the place is freed and, if any, that the points are lost. Confirming sends
+`removePlayer`; a toast confirms the removal.
+
+#### Scenario: Retirer un joueur parti
+
+- **WHEN** the host clicks « ✕ » on Léa's row then « Retirer le joueur »
+- **THEN** Léa disappears from the table and the player count drops by one
 
 ### Requirement: Indicateur de connexion et reconnexion auto
 

@@ -27,7 +27,7 @@ mode uv), il écoute sur `0.0.0.0:8080` derrière le proxy de Clever Cloud, qui 
 
 ## Pile retenue
 
-- Backend : Python >= 3.13, FastAPI + `uvicorn[standard]` (WebSocket natif), dépendances
+- Backend : Python >= 3.13, FastAPI + `uvicorn[standard]` (WebSocket natif), `segno` (QR code SVG), dépendances
   verrouillées via `uv` (`pyproject.toml` + `uv.lock`). Aucune BDD.
 - Frontend : HTML + CSS + modules ES vanilla, zéro dépendance, zéro build.
 - Dev : devcontainer Python 3.13 fourni (`.devcontainer`), `ruff` (lint/format), `pytest`.
@@ -45,7 +45,7 @@ Commandes usuelles : `uv sync` (installe deps + dev), `uv run uvicorn app.main:a
 
 ```
 blindtest-app/
-├── pyproject.toml                # deps : fastapi, uvicorn[standard] ; groupes dev : ruff, pytest
+├── pyproject.toml                # deps : fastapi, uvicorn[standard], segno ; groupes dev : ruff, pytest
 ├── uv.lock                       # lock reproductible (uv lock)
 ├── app/                          # backend Python
 │   ├── __init__.py

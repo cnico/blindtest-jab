@@ -139,6 +139,10 @@ function announcePoint(msg) {
 // ----- messages serveur ----------------------------------------------------
 
 bindGameMessages(net, state, (event, msg) => {
+  if (event === 'playerRemoved' && msg.playerId === state.id) {
+    leaveGame("L'animateur t'a retiré de la partie. Tu peux la rejoindre à nouveau s'il reste une place.");
+    return;
+  }
   // Nouvelle manche ou retour en attente : buzzer réarmé (pas sur pause / reprise).
   if (event === 'round' && (msg.phase === 'idle' || (msg.phase === 'active' && !msg.resumed))) {
     state.buzzed = false;
@@ -172,6 +176,11 @@ net.on('error', (msg) => {
     $('#player-name').select();
     return;
   }
+  if (msg.code === 'removed') {
+    // Retiré pendant qu'on était hors ligne : l'ancien token n'est plus valable.
+    leaveGame("L'animateur t'a retiré de la partie. Tu peux la rejoindre à nouveau s'il reste une place.");
+    return;
+  }
   if (msg.code === 'lobby_full') {
     // Token éventuellement obsolète (serveur redémarré sans snapshot) : on repart du formulaire.
     localStorage.removeItem(TOKEN_KEY);
@@ -186,16 +195,20 @@ net.on('error', (msg) => {
   toast(msg.message || msg.code);
 });
 
-net.on('gameReset', () => {
-  // Fin de partie imposée par l'animateur : plus de reconnexion auto avec l'ancien token.
+// Sortie de la partie (nouvelle partie ou joueur retiré) : plus de reconnexion auto avec
+// l'ancien token, retour au formulaire d'inscription avec un message.
+function leaveGame(message) {
   localStorage.removeItem(TOKEN_KEY);
   state.token = null;
   state.role = null;
   state.id = null;
   Object.assign(state, createGameState(), { buzzed: false });
   document.body.className = 'player is-idle';
-  showJoin("L'animateur a lancé une nouvelle partie");
-});
+  $('#point-flash').hidden = true;
+  showJoin(message);
+}
+
+net.on('gameReset', () => leaveGame("L'animateur a lancé une nouvelle partie"));
 
 // ----- actions -------------------------------------------------------------
 

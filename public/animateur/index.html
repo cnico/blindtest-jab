@@ -39,6 +39,10 @@
         <span class="phase" id="phase">En attente</span>
       </div>
       <span class="conn conn-off" title="État de la connexion">connexion…</span>
+      <button id="logout-btn" type="button" class="btn btn-ghost btn-logout"
+              title="Se déconnecter et libérer la régie" aria-label="Se déconnecter et libérer la régie">
+        <span aria-hidden="true">⏻</span><span class="logout-label">Déconnecter</span>
+      </button>
     </header>
 
     <main class="grid">
@@ -83,13 +87,9 @@
             <h2>Joueurs</h2>
             <span class="count tabular" id="player-count">0</span>
           </div>
-          <div class="join-url">
-            <span>Les joueurs rejoignent sur</span>
-            <code id="join-url"></code>
-          </div>
           <p class="lobby-full" id="lobby-full" hidden>Partie complète : les nouveaux joueurs sont refusés. Augmente le nombre attendu pour ouvrir des places.</p>
           <table class="scores" id="scores-table">
-            <thead><tr><th>#</th><th>Joueur</th><th class="num">Points</th><th class="adj"><span class="sr-only">Corriger</span></th></tr></thead>
+            <thead><tr><th>#</th><th>Joueur</th><th class="num">Points</th><th class="adj"><span class="sr-only">Corriger ou retirer</span></th></tr></thead>
             <tbody id="scores-body"></tbody>
           </table>
           <p class="empty" id="scores-empty">Personne n'a encore rejoint.</p>
@@ -97,13 +97,21 @@
 
         <section class="card">
           <h2>Réglages de la partie</h2>
-          <form class="inline" id="expected-form" novalidate>
+          <form class="inline expected-form" id="expected-form" novalidate>
             <label>Joueurs attendus
               <input id="expected-input" type="number" min="1" max="64" inputmode="numeric">
             </label>
             <button type="submit" class="btn btn-secondary">Définir</button>
           </form>
           <p class="help" id="expected-help"></p>
+
+          <!-- Lien de connexion des joueurs : l'URL de la partie, avec son QR code -->
+          <div class="join-link">
+            <a id="join-link" class="join-link-text" href="../" target="_blank" rel="noopener">Lien connexion joueur</a>
+            <button id="qr-thumb" type="button" class="qr-thumb" title="Agrandir le QR code" aria-label="Agrandir le QR code de connexion joueur">
+              <img id="qr-thumb-img" alt="" width="72" height="72">
+            </button>
+          </div>
 
           <div class="danger">
             <div class="danger-row">
@@ -125,6 +133,29 @@
     <div class="modal-actions">
       <button id="confirm-no" type="button" class="btn btn-secondary btn-lg" autofocus>Annuler</button>
       <button id="confirm-yes" type="button" class="btn btn-danger btn-lg">Confirmer</button>
+    </div>
+  </dialog>
+
+  <!-- QR code agrandi, à montrer aux joueurs pour qu'ils le scannent -->
+  <dialog id="qr-dialog" class="modal modal-qr" aria-labelledby="qr-title">
+    <h2 id="qr-title">Rejoindre la partie</h2>
+    <img id="qr-big-img" class="qr-big" alt="QR code de connexion joueur" width="280" height="280">
+    <p><a id="qr-url" class="qr-url" href="../" target="_blank" rel="noopener"></a></p>
+    <div class="modal-actions">
+      <button id="qr-close" type="button" class="btn btn-secondary btn-lg">Fermer</button>
+    </div>
+  </dialog>
+
+  <!-- Avertissement d'inactivité : déconnexion automatique après 15 min sans activité -->
+  <dialog id="idle" class="modal modal-warn" aria-labelledby="idle-title" aria-describedby="idle-text">
+    <div class="modal-icon" aria-hidden="true">⏱</div>
+    <h2 id="idle-title">Toujours là&nbsp;?</h2>
+    <p id="idle-text">Aucune activité dans la régie depuis 10 minutes. Sans action de ta part, tu seras
+      déconnecté et la régie sera libérée. La partie, elle, continue.</p>
+    <p class="modal-countdown tabular" id="idle-timer"></p>
+    <div class="modal-actions">
+      <button id="idle-logout" type="button" class="btn btn-secondary btn-lg">Se déconnecter</button>
+      <button id="idle-stay" type="button" class="btn btn-primary btn-lg" autofocus>Rester connecté</button>
     </div>
   </dialog>
 

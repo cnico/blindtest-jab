@@ -91,6 +91,13 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && keepScreenOn.wanted) keepScreenOn();
 });
 
+/** Laisse de nouveau l'écran se mettre en veille (régie quittée). */
+export function releaseScreen() {
+  keepScreenOn.wanted = false;
+  if (wakeLock) wakeLock.release().catch(() => {});
+  wakeLock = null;
+}
+
 /** Connexion WebSocket avec reconnexion auto (backoff exponentiel plafonné à 30 s). */
 export function connectLoop(net, onOpen) {
   let backoff = 1000;
@@ -208,6 +215,15 @@ export function bindGameMessages(net, state, render) {
   net.on('scoreboard', (msg) => {
     state.scoreboard = msg.scores;
     render('scoreboard');
+  });
+  // Joueur retiré par l'animateur : il disparaît partout (lobby, scores, buzz, KO).
+  net.on('playerRemoved', (msg) => {
+    const keep = (x) => x.playerId !== msg.playerId;
+    state.lobby = { ...state.lobby, players: state.lobby.players.filter((p) => p.id !== msg.playerId) };
+    state.scoreboard = state.scoreboard.filter(keep);
+    state.buzzes = state.buzzes.filter(keep);
+    state.ko = state.ko.filter(keep);
+    render('playerRemoved', msg);
   });
 }
 

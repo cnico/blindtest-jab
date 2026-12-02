@@ -660,3 +660,83 @@ def test_adjust_score_plus_minus_one_at_any_time(client, host):
     assert host.receive_json()["code"] == "bad_message"
     ws1.send_json({"type": "adjustScore", "playerId": w1["id"], "delta": 1})  # joueur
     assert drain_until(ws1, "error")[-1]["code"] == "forbidden"
+
+
+def test_host_logout_releases_role(client):
+    ws1 = open_ws(client)
+    assert hello_host(ws1)["type"] == "welcome"
+    ws1.send_json({"type": "logout"})
+    assert ws1.receive_json() == {"type": "loggedOut"}
+    # La connexion reste ouverte mais n'a plus les droits de la régie.
+    ws1.send_json({"type": "startRound"})
+    assert ws1.receive_json()["code"] == "forbidden"
+    # Un autre animateur peut ouvrir la régie, la partie est conservée.
+    ws2 = open_ws(client)
+    assert hello_host(ws2)["type"] == "welcome"
+    ws2.close()
+    # Le même WebSocket peut se reconnecter comme animateur.
+    assert hello_host(ws1)["type"] == "welcome"
+
+
+def test_logout_forbidden_for_player(client):
+    ws, _ = join_player(client, "Alice")
+    ws.send_json({"type": "logout"})
+    assert drain_until(ws, "error")[-1]["code"] == "forbidden"
+
+
+def test_remove_player_frees_a_place(client, host):
+    host.send_json({"type": "setExpectedPlayers", "count": 2})
+    drain_until(host, "lobby")
+    ws_lea, w_lea = join_player(client, "Léa")
+    ws_bob, w_bob = join_player(client, "Bob")
+    assert join_player(client, "Zoé")[1]["code"] == "lobby_full"
+    # Léa a buzzé dans la manche en cours.
+    host.send_json({"type": "startRound"})
+    drain_until(host, "buzzes")
+    ws_lea.send_json({"type": "buzz"})
+    drain_until(host, "buzz")
+
+    host.send_json({"type": "removePlayer", "playerId": w_lea["id"]})
+    seen = drain_until(host, "scoreboard")
+    removed = next(m for m in seen if m["type"] == "playerRemoved")
+    assert removed == {"type": "playerRemoved", "playerId": w_lea["id"], "name": "Léa"}
+    assert next(m for m in seen if m["type"] == "buzzes")["list"] == []
+    lobby = next(m for m in seen if m["type"] == "lobby")
+    assert [p["name"] for p in lobby["players"]] == ["Bob"]
+    # Léa est prévenue puis déconnectée ; Bob est prévenu.
+    assert drain_until(ws_lea, "playerRemoved")[-1]["playerId"] == w_lea["id"]
+    with pytest.raises(WebSocketDisconnect):
+        ws_lea.receive_json()
+    assert drain_until(ws_bob, "playerRemoved")[-1]["name"] == "Léa"
+    # La place libérée permet à Zoé d'entrer.
+    assert join_player(client, "Zoé")[1]["type"] == "welcome"
+
+
+def test_removed_player_token_is_refused_once(client, host):
+    ws, w = join_player(client, "Léa")
+    host.send_json({"type": "removePlayer", "playerId": w["id"]})
+    drain_until(host, "scoreboard")
+    # Reconnexion auto avec l'ancien token (+ nom) : refusée, pas de réinscription silencieuse.
+    _ws2, err = join_player(client, "Léa", token=w["token"])
+    assert err["code"] == "removed"
+    assert main.game.players == {}
+    # Elle peut ensuite rejoindre volontairement s'il reste une place.
+    assert join_player(client, "Léa")[1]["type"] == "welcome"
+
+
+def test_remove_unknown_player_and_forbidden_for_players(client, host):
+    host.send_json({"type": "removePlayer", "playerId": "inconnu"})
+    assert drain_until(host, "error")[-1]["code"] == "bad_message"
+    ws, w = join_player(client, "Léa")
+    ws.send_json({"type": "removePlayer", "playerId": w["id"]})
+    assert drain_until(ws, "error")[-1]["code"] == "forbidden"
+
+
+def test_qr_code_of_game_url(client):
+    r = client.get("/qr.svg", params={"url": "https://blindtest.example.fr/"})
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("image/svg+xml")
+    assert r.text.startswith("<svg") and "viewBox" in r.text
+    assert client.get("/qr.svg", params={"url": "javascript:alert(1)"}).status_code == 400
+    assert client.get("/qr.svg", params={"url": "https://x.fr/" + "a" * 400}).status_code == 422
+    assert client.get("/qr.svg").status_code == 422

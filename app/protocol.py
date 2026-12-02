@@ -89,6 +89,19 @@ class NewGameMessage(BaseModel):
     type: Literal["newGame"]
 
 
+class RemovePlayerMessage(BaseModel):
+    """L'animateur retire un joueur de la partie (libère sa place)."""
+
+    type: Literal["removePlayer"]
+    playerId: str
+
+
+class LogoutMessage(BaseModel):
+    """L'animateur quitte la régie (bouton ou inactivité) : le rôle host est libéré."""
+
+    type: Literal["logout"]
+
+
 ClientMessage = RootModel[
     Annotated[
         HelloMessage
@@ -104,7 +117,9 @@ ClientMessage = RootModel[
         | AwardMessage
         | AdjustScoreMessage
         | ResetScoresMessage
-        | NewGameMessage,
+        | NewGameMessage
+        | RemovePlayerMessage
+        | LogoutMessage,
         Field(discriminator="type"),
     ]
 ]
@@ -123,6 +138,8 @@ HOST_ONLY_TYPES = frozenset(
         "adjustScore",
         "resetScores",
         "newGame",
+        "removePlayer",
+        "logout",
     }
 )
 
@@ -157,3 +174,11 @@ def point_awarded(round_no: int, winner: dict) -> dict:
 
 def game_reset() -> dict:
     return {"type": "gameReset"}
+
+
+def player_removed(player_id: str, name: str) -> dict:
+    return {"type": "playerRemoved", "playerId": player_id, "name": name}
+
+
+def logged_out() -> dict:
+    return {"type": "loggedOut"}

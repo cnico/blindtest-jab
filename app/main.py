@@ -1,4 +1,5 @@
-"""Backend FastAPI : endpoint WebSocket /ws, healthcheck GET /healthz, statique public/.
+"""Backend FastAPI : endpoint WebSocket /ws, healthcheck GET /healthz, QR code GET /qr.svg,
+statique public/.
 
 Config par variables d'environnement : HOST_CODE (code d'accès animateur ; non défini = accès
 ouvert, dev only) et SNAPSHOT_PATH (défaut data/state.json). Le port est celui passé à uvicorn.
@@ -6,12 +7,14 @@ ouvert, dev only) et SNAPSHOT_PATH (défaut data/state.json). Le port est celui 
 
 import asyncio
 import contextlib
+import io
 import json
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+import segno
+from fastapi import FastAPI, HTTPException, Query, Response, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
@@ -76,6 +79,18 @@ class ConnectionManager:
                 except Exception:
                     self.remove(conn)
 
+    async def close_player(self, player_id: str, message: dict) -> None:
+        """Envoie `message` aux connexions du joueur puis les ferme."""
+        payload = json.dumps(message, ensure_ascii=False)
+        for conn in list(self.connections):
+            if conn.role == "player" and conn.player_id == player_id:
+                conn.closed = True  # pas de traitement on_disconnect : le joueur n'existe plus
+                with contextlib.suppress(Exception):
+                    await conn.ws.send_text(payload)
+                with contextlib.suppress(Exception):
+                    await conn.ws.close()
+                self.remove(conn)
+
     async def close_players(self) -> None:
         for conn in list(self.connections):
             if conn.role == "player":
@@ -134,6 +149,24 @@ app = FastAPI(title="Blind Test JAB", lifespan=lifespan)
 @app.get("/healthz")
 async def healthz() -> dict:
     return {"status": "ok"}
+
+
+@app.get("/qr.svg")
+def qr_svg(url: str = Query(max_length=300)) -> Response:
+    """QR code (SVG) de l'adresse de la partie, affiché dans la régie pour les joueurs.
+
+    L'URL est fournie par la régie (son propre `location`) : c'est l'adresse réellement vue
+    par les navigateurs, y compris derrière le proxy HTTPS de l'hébergeur. Seules les URL
+    http(s) sont acceptées.
+    """
+    if not url.startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="URL http(s) attendue.")
+    out = io.BytesIO()
+    # omitsize : viewBox seul, le SVG s'adapte à la taille de l'image qui l'affiche.
+    segno.make(url, error="m").save(
+        out, kind="svg", border=2, omitsize=True, dark="#000", light="#fff", xmldecl=False
+    )
+    return Response(out.getvalue(), media_type="image/svg+xml")
 
 
 def snapshot() -> Snapshot:
@@ -277,6 +310,22 @@ async def handle_host_message(conn: Connection, msg: object) -> None:
         await manager.broadcast(game.lobby())
         await manager.broadcast(game.scoreboard())
         snapshot().save(game)  # le snapshot est écrasé immédiatement
+    elif isinstance(msg, protocol.RemovePlayerMessage):
+        player = game.remove_player(msg.playerId)
+        removed = protocol.player_removed(player.id, player.name)
+        await manager.close_player(player.id, removed)
+        await manager.broadcast(removed)  # les autres retirent le joueur (buzz, KO, scores)
+        await manager.broadcast(protocol.buzzes_message(list(game.buzzes)))
+        await manager.broadcast(game.lobby())
+        await manager.broadcast(game.scoreboard())
+        snapshot().schedule(game)
+    elif isinstance(msg, protocol.LogoutMessage):
+        # Régie libérée sans fermer le WebSocket : la page revient à l'écran de connexion et
+        # un autre animateur (ou le même, avec le code) peut ouvrir la régie. La partie continue.
+        conn.role = None
+        if manager.host is conn:
+            manager.host = None
+        await manager.send_to(conn, protocol.logged_out())
 
 
 @app.websocket("/ws")

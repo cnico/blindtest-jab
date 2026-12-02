@@ -101,6 +101,28 @@ lobby and scoreboard to the host, and overwrite the snapshot. The host stays con
 - **THEN** each player receives `gameReset` and is disconnected, the host sees an empty lobby,
   and old tokens are no longer recognized (a reconnection with them is a first connection)
 
+### Requirement: Retrait d'un joueur par l'animateur
+
+The system SHALL let the host send `{type:"removePlayer", playerId}` at any time to remove a
+player from the game: the player, their score, their buzz and KO of the current round are
+deleted, which frees a place for a new player (the expected count is unchanged). The server
+SHALL send `{type:"playerRemoved", playerId, name}` to the removed player's connections then
+close them, broadcast `playerRemoved` to everyone, then `buzzes`, `lobby` and `scoreboard`. A
+later `hello` with the removed player's token SHALL be answered once with `error/removed`
+(no silent re-registration); the person may then join again with a name if a place is free.
+An unknown `playerId` is rejected with `bad_message`.
+
+#### Scenario: Place libérée pour un nouveau joueur
+
+- **WHEN** the lobby is full (2/2), and the host removes Léa
+- **THEN** Léa returns to the join form with « L'animateur t'a retiré de la partie », the lobby
+  shows 1/2, and Zoé, refused before, can now join
+
+#### Scenario: Reconnexion d'un joueur retiré
+
+- **WHEN** Léa was offline when removed and her page reconnects with her old token
+- **THEN** she receives `error/removed`, is not re-registered, and sees the join form
+
 ### Requirement: Liste des joueurs diffusée en temps réel
 
 The system SHALL broadcast `{type:"lobby", expected, players:[{id, name, online, score}]}`
@@ -127,9 +149,17 @@ host access is open (development only, never in production).
 
 The system SHALL accept only one host connection at a time; a second host attempt receives
 `{type:"error", code:"host_taken"}`. The role is released as soon as the host connection
-closes (or after the heartbeat timeout if it drops silently) and can be reclaimed with the code.
+closes (or after the heartbeat timeout if it drops silently), or as soon as the host sends
+`{type:"logout"}`, and can be reclaimed with the code.
 
 #### Scenario: Second animateur
 
 - **WHEN** a host is already connected and another client sends a valid `hello` with `role:"host"`
 - **THEN** the second client receives `error/host_taken`
+
+#### Scenario: Animateur qui libère la régie
+
+- **WHEN** the host sends `{type:"logout"}`
+- **THEN** the server answers `{type:"loggedOut"}`, the connection stays open without the host
+  role (host-only messages are now `forbidden`), the game state is kept, and another client can
+  open the régie with the code

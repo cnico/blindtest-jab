@@ -3,7 +3,7 @@
 import { Net } from './net.js';
 import {
   $, fmtChrono, fmtClock, toast, connectLoop, createGameState, applyServerState,
-  bindGameMessages, elapsed, keepScreenOn, allScores,
+  bindGameMessages, elapsed, keepScreenOn, releaseScreen, allScores,
 } from './common.js';
 
 const CODE_KEY = 'blindtest.hostCode';
@@ -22,12 +22,13 @@ const PHASE_LABEL = { idle: 'En attente', active: 'En cours', paused: 'En pause'
 
 // ----- écrans --------------------------------------------------------------
 
-function showLogin(error) {
+function showLogin(error, { info = false } = {}) {
   $('#login').hidden = false;
   $('#panel').hidden = true;
   const el = $('#login-error');
   el.textContent = error || '';
   el.hidden = !error;
+  el.classList.toggle('info', info);
 }
 
 function showPanel() {
@@ -200,7 +201,13 @@ function renderPlayers() {
     plus.title = `Ajouter un point à ${s.name}`;
     plus.setAttribute('aria-label', plus.title);
     plus.addEventListener('click', () => adjustScore(s.playerId, 1));
-    adj.append(minus, plus);
+    // Retrait du joueur (libère sa place), après confirmation dans la fenêtre modale.
+    const remove = el('button', 'btn btn-adj btn-remove', '✕');
+    remove.type = 'button';
+    remove.title = `Retirer ${s.name} de la partie`;
+    remove.setAttribute('aria-label', remove.title);
+    remove.addEventListener('click', () => askRemovePlayer(s.playerId, s.name, s.score));
+    adj.append(minus, plus, remove);
     tr.append(el('td', 'pos tabular', String(rankById.get(s.playerId) ?? i + 1)), name, el('td', 'num tabular', String(s.score)), adj);
     tb.append(tr);
   });
@@ -225,7 +232,8 @@ function el(tag, cls, text) {
 
 // ----- messages serveur ----------------------------------------------------
 
-bindGameMessages(net, state, (event) => {
+bindGameMessages(net, state, (event, msg) => {
+  if (event === 'playerRemoved') toast(`${msg.name} a été retiré de la partie.`);
   if (event === 'round' && state.phase !== 'ended') state.awardedPlayerId = null;
   if (event === 'pointAwarded') state.awardedPlayerId = state.winner.playerId;
   render();
@@ -236,6 +244,7 @@ net.on('welcome', (msg) => {
   state.role = 'host';
   applyServerState(state, msg.state);
   state.awardedPlayerId = state.winner ? state.winner.playerId : null; // reconnexion
+  if ($('#panel').hidden) lastActivity = Date.now(); // ouverture de la régie (pas reconnexion)
   showPanel();
   render();
 });
@@ -357,7 +366,8 @@ $('#expected-form').addEventListener('submit', (ev) => {
 //   Espace : lancer la manche, la mettre en pause, ou la reprendre ;
 //   P      : mettre en pause / reprendre.
 document.addEventListener('keydown', (ev) => {
-  if (!['Space', 'KeyP'].includes(ev.code) || ev.repeat || $('#panel').hidden || dialog.open) return;
+  if (!['Space', 'KeyP'].includes(ev.code) || ev.repeat || $('#panel').hidden) return;
+  if (dialog.open || idleDialog.open || qrDialog.open) return;
   const t = ev.target;
   if (t instanceof HTMLInputElement || (ev.code === 'Space' && t instanceof HTMLButtonElement)) return;
   ev.preventDefault();
@@ -409,6 +419,15 @@ $('#reset-scores-btn').addEventListener('click', () => askConfirm({
   label: 'Remettre à zéro',
   action: () => net.send({ type: 'resetScores' }),
 }));
+function askRemovePlayer(playerId, name, score) {
+  const pts = score > 0 ? ` Ses ${score}\u00a0${score > 1 ? 'points sont perdus' : 'point est perdu'}.` : '';
+  askConfirm({
+    title: `Retirer ${name} de la partie\u00a0?`,
+    text: `Sa connexion est coupée et sa place se libère : un autre joueur pourra rejoindre la partie.${pts}`,
+    label: 'Retirer le joueur',
+    action: () => net.send({ type: 'removePlayer', playerId }),
+  });
+}
 $('#confirm-yes').addEventListener('click', () => {
   const action = pending;
   closeConfirm();
@@ -418,9 +437,101 @@ $('#confirm-no').addEventListener('click', closeConfirm);
 dialog.addEventListener('close', closeConfirm); // Échap
 dialog.addEventListener('click', (ev) => { if (ev.target === dialog) closeConfirm(); }); // fond
 
+// ----- déconnexion : bouton et inactivité ------------------------------------
+
+// Quitter la régie la libère (le serveur retire le rôle animateur) ; la partie continue.
+// Le code mémorisé est oublié : il faudra le ressaisir pour rouvrir la régie.
+function logout(message) {
+  closeIdleWarning();
+  if (qrDialog.open) qrDialog.close();
+  closeConfirm();
+  net.send({ type: 'logout' }); // hors ligne : la régie est libérée à la coupure du WebSocket
+  sessionStorage.removeItem(CODE_KEY);
+  state.hostCode = '';
+  state.role = null;
+  $('#host-code').value = '';
+  releaseScreen();
+  showLogin(message, { info: true });
+}
+
+$('#logout-btn').addEventListener('click', () => {
+  logout('Tu es déconnecté : la régie est libre pour un autre animateur.');
+});
+
+net.on('loggedOut', () => {}); // accusé de réception du serveur, rien de plus à faire
+
+// Inactivité : avertissement au bout de 10 min, déconnexion automatique au bout de 15 min.
+// Toute interaction avec la page (souris, toucher, clavier, défilement) compte comme activité.
+const IDLE_WARN_MS = 10 * 60 * 1000;
+const IDLE_LOGOUT_MS = 15 * 60 * 1000;
+const idleDialog = $('#idle');
+let lastActivity = Date.now();
+
+function markActivity() {
+  // Fenêtre d'avertissement ouverte : seul « Rester connecté » relance le compteur.
+  if (!idleDialog.open) lastActivity = Date.now();
+}
+for (const type of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'scroll']) {
+  document.addEventListener(type, markActivity, { capture: true, passive: true });
+}
+
+function checkIdle() {
+  if (state.role !== 'host' || $('#panel').hidden) return;
+  // Calcul sur l'horloge (pas sur un compte de ticks) : juste même si l'onglet a été mis en
+  // veille ou ralenti par le navigateur ; au réveil, la déconnexion est immédiate si due.
+  const idle = Date.now() - lastActivity;
+  if (idle >= IDLE_LOGOUT_MS) {
+    logout('Tu as été déconnecté automatiquement après 15 minutes sans activité. La régie est libre.');
+    return;
+  }
+  if (idle >= IDLE_WARN_MS) {
+    if (!idleDialog.open) {
+      closeConfirm();
+      if (qrDialog.open) qrDialog.close();
+      idleDialog.showModal();
+      $('#idle-stay').focus();
+    }
+    const left = Math.ceil((IDLE_LOGOUT_MS - idle) / 1000);
+    $('#idle-timer').textContent =
+      `Déconnexion dans ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+  }
+}
+setInterval(checkIdle, 1000);
+document.addEventListener('visibilitychange', checkIdle);
+
+function closeIdleWarning() {
+  if (idleDialog.open) idleDialog.close();
+}
+function stayConnected() {
+  closeIdleWarning();
+  lastActivity = Date.now();
+}
+$('#idle-stay').addEventListener('click', stayConnected);
+$('#idle-logout').addEventListener('click', () => {
+  logout('Tu es déconnecté : la régie est libre pour un autre animateur.');
+});
+// Échap ou clic sur le fond : l'animateur est bien là, il reste connecté.
+idleDialog.addEventListener('cancel', (ev) => { ev.preventDefault(); stayConnected(); });
+idleDialog.addEventListener('click', (ev) => { if (ev.target === idleDialog) stayConnected(); });
+
 // ----- démarrage -----------------------------------------------------------
 
-$('#join-url').textContent = new URL('../', location.href).href;
+// Adresse de la partie (page joueur) : affichée, liée et encodée dans le QR code.
+const GAME_URL = new URL('../', location.href).href;
+const QR_SRC = `../qr.svg?url=${encodeURIComponent(GAME_URL)}`;
+$('#join-link').href = GAME_URL;
+$('#join-link').title = GAME_URL;
+$('#qr-thumb-img').src = QR_SRC;
+
+const qrDialog = $('#qr-dialog');
+$('#qr-thumb').addEventListener('click', () => {
+  $('#qr-big-img').src = QR_SRC;
+  $('#qr-url').href = GAME_URL;
+  $('#qr-url').textContent = GAME_URL;
+  qrDialog.showModal();
+});
+$('#qr-close').addEventListener('click', () => qrDialog.close());
+qrDialog.addEventListener('click', (ev) => { if (ev.target === qrDialog) qrDialog.close(); });
 if (state.hostCode) $('#host-code').value = state.hostCode;
 showLogin();
 

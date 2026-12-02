@@ -69,6 +69,9 @@ class Game:
         self.by_token: dict[str, str] = {}
         self.expected = expected
         self.award_history: list[dict] = []  # [{round, playerId}]
+        # Tokens des joueurs retirés par l'animateur : leur reconnexion automatique est refusée
+        # (`removed`) au lieu de les réinscrire en silence ; ils peuvent rejoindre à nouveau.
+        self.removed_tokens: set[str] = set()
 
     # ----- lobby / joueurs -------------------------------------------------
 
@@ -81,6 +84,9 @@ class Game:
             player = self.players[self.by_token[token]]
             player.online = True
             return player, True
+        if token and token in self.removed_tokens:
+            self.removed_tokens.discard(token)  # signalé une fois, puis inscription normale
+            raise GameError("removed", "L'animateur t'a retiré de la partie.")
         # Le token est inconnu (ex. redémarrage sans snapshot) : première connexion.
         if name is None:
             raise GameError("bad_message", "Le champ name est requis.")
@@ -101,6 +107,22 @@ class Game:
         self.players[player.id] = player
         self.by_token[player.token] = player.id
         return player, False
+
+    def remove_player(self, player_id: object) -> Player:
+        """Retire un joueur de la partie (à tout moment) : sa place se libère.
+
+        Son score, son buzz et son éventuel KO de la manche en cours disparaissent. Le point
+        déjà attribué dans la manche (winner) reste affiché tel quel.
+        """
+        if not isinstance(player_id, str) or player_id not in self.players:
+            raise GameError("bad_message", "playerId inconnu.")
+        player = self.players.pop(player_id)
+        self.by_token.pop(player.token, None)
+        self.removed_tokens.add(player.token)
+        self.buzzes = [b for b in self.buzzes if b["playerId"] != player_id]
+        self.ko = [k for k in self.ko if k["playerId"] != player_id]
+        self.award_history = [a for a in self.award_history if a["playerId"] != player_id]
+        return player
 
     def set_expected(self, count: object) -> None:
         if not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= 64:
