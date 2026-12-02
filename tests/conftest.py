@@ -20,6 +20,7 @@ def client(tmp_path, monkeypatch):
     main.game.reset()
     main.manager.connections.clear()
     main.manager.host = None
+    main.manager.host_session = None
     monkeypatch.setenv("SNAPSHOT_PATH", str(tmp_path / "state.json"))
     with TestClient(main.app) as c:
         c.ws_stack = contextlib.ExitStack()  # garde ouvertes les connexions ws des helpers
@@ -28,6 +29,7 @@ def client(tmp_path, monkeypatch):
     main.game.reset()
     main.manager.connections.clear()
     main.manager.host = None
+    main.manager.host_session = None
 
 
 def open_ws(client):

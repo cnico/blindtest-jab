@@ -740,3 +740,43 @@ def test_qr_code_of_game_url(client):
     assert client.get("/qr.svg", params={"url": "javascript:alert(1)"}).status_code == 400
     assert client.get("/qr.svg", params={"url": "https://x.fr/" + "a" * 400}).status_code == 422
     assert client.get("/qr.svg").status_code == 422
+
+
+def test_host_takeover_with_force(client):
+    ws1 = open_ws(client)
+    w1 = hello_host(ws1)
+    assert w1["type"] == "welcome" and w1["session"]
+    ws2 = open_ws(client)
+    assert hello_host(ws2)["code"] == "host_taken"
+    # Mauvais code : pas de prise de main possible.
+    ws2.send_json({"type": "hello", "role": "host", "code": "faux", "force": True})
+    assert ws2.receive_json()["code"] == "bad_code"
+    # « Prendre la main » avec le bon code.
+    ws2.send_json({"type": "hello", "role": "host", "code": "1234", "force": True})
+    w2 = ws2.receive_json()
+    assert w2["type"] == "welcome" and w2["session"] != w1["session"]
+    assert ws1.receive_json() == {"type": "hostReplaced"}
+    ws1.send_json({"type": "startRound"})
+    assert ws1.receive_json()["code"] == "forbidden"
+    ws2.send_json({"type": "startRound"})
+    assert drain_until(ws2, "round")[-1]["phase"] == "active"
+    # L'ancienne régie qui se reconnecte avec sa session est renvoyée, sans reprendre la main.
+    ws3 = open_ws(client)
+    ws3.send_json({"type": "hello", "role": "host", "code": "1234", "session": w1["session"]})
+    assert ws3.receive_json()["code"] == "host_replaced"
+    assert main.manager.host is not None and main.manager.host.role == "host"
+    # La fermeture de l'ancienne connexion ne libère pas la régie reprise.
+    ws1.close()
+    ws4 = open_ws(client)
+    assert hello_host(ws4)["code"] == "host_taken"
+
+
+def test_host_reconnects_at_once_with_its_session(client):
+    ws1 = open_ws(client)
+    w1 = hello_host(ws1)
+    # Coupure réseau : l'ancienne connexion n'est pas encore détectée morte.
+    ws2 = open_ws(client)
+    ws2.send_json({"type": "hello", "role": "host", "code": "1234", "session": w1["session"]})
+    w2 = ws2.receive_json()
+    assert w2["type"] == "welcome" and w2["session"] == w1["session"]
+    assert ws1.receive_json() == {"type": "hostReplaced"}

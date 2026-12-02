@@ -163,3 +163,32 @@ closes (or after the heartbeat timeout if it drops silently), or as soon as the 
 - **THEN** the server answers `{type:"loggedOut"}`, the connection stays open without the host
   role (host-only messages are now `forbidden`), the game state is kept, and another client can
   open the régie with the code
+
+### Requirement: Session de régie et prise de main forcée
+
+On each host `welcome`, the server SHALL include a `session` id; the régie page keeps it for the
+tab (`sessionStorage`) and sends it back in later `hello` messages. While a host is connected:
+
+- a `hello` with the correct code and the current `session` (same régie reconnecting after a
+  network drop) SHALL be accepted at once;
+- a `hello` with the correct code and `force: true` (« Prendre la main ») SHALL be accepted and
+  a new `session` issued;
+- otherwise the answer is `error/host_replaced` if the `hello` carries an older `session` (that
+  page was replaced and SHALL NOT retry), or `error/host_taken` without `session`.
+
+In the first two cases the previous host connection loses the role and receives
+`{type:"hostReplaced"}`; its later closing SHALL NOT release the régie. A wrong code is always
+rejected with `bad_code`, even with `force`. The game state is untouched. `logout` clears the
+session.
+
+#### Scenario: Reprise de la régie après perte du contrôle
+
+- **WHEN** the host's phone is lost with the régie open, and another device enters the code
+  then confirms « Prendre la main »
+- **THEN** the new device gets the régie with the game as it was, the lost phone (if still
+  connected) shows « Un autre animateur a pris la main » and stops reconnecting as host
+
+#### Scenario: Reconnexion immédiate de sa propre régie
+
+- **WHEN** the host's connection drops and the page reconnects before the server noticed it
+- **THEN** the `hello` with its `session` is accepted at once (no `host_taken`)

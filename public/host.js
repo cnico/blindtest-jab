@@ -7,6 +7,8 @@ import {
 } from './common.js';
 
 const CODE_KEY = 'blindtest.hostCode';
+// Session de régie donnée par le serveur : permet de reprendre sa place dès la reconnexion.
+const SESSION_KEY = 'blindtest.hostSession';
 
 const net = new Net();
 const state = {
@@ -22,7 +24,8 @@ const PHASE_LABEL = { idle: 'En attente', active: 'En cours', paused: 'En pause'
 
 // ----- écrans --------------------------------------------------------------
 
-function showLogin(error, { info = false } = {}) {
+function showLogin(error, { info = false, takeover = false } = {}) {
+  $('#takeover-btn').hidden = !takeover;
   $('#login').hidden = false;
   $('#panel').hidden = true;
   const el = $('#login-error');
@@ -244,6 +247,7 @@ bindGameMessages(net, state, (event, msg) => {
 net.on('welcome', (msg) => {
   if (msg.role !== 'host') return;
   state.role = 'host';
+  if (msg.session) sessionStorage.setItem(SESSION_KEY, msg.session);
   applyServerState(state, msg.state);
   state.awardedPlayerId = state.winner ? state.winner.playerId : null; // reconnexion
   if ($('#panel').hidden) lastActivity = Date.now(); // ouverture de la régie (pas reconnexion)
@@ -260,13 +264,17 @@ net.on('error', (msg) => {
     return;
   }
   if (msg.code === 'host_taken') {
-    if (state.role === 'host') {
-      // Reconnexion : l'ancienne connexion n'est pas encore détectée morte (≤ 45 s).
-      setTimeout(() => net.send({ type: 'hello', role: 'host', code: state.hostCode }), 5000);
-      toast('Reconnexion de la régie en cours…');
-    } else {
-      showLogin('Une régie animateur est déjà ouverte sur un autre appareil.');
-    }
+    state.role = null;
+    releaseScreen();
+    showLogin(
+      'Une régie animateur est déjà ouverte sur un autre appareil. Si tu en as perdu le contrôle, prends la main.',
+      { takeover: true },
+    );
+    return;
+  }
+  if (msg.code === 'host_replaced') {
+    // Cette page était la régie, mais un autre appareil a pris la main pendant la coupure.
+    leaveRegie('Un autre animateur a pris la main sur un autre appareil.');
     return;
   }
   if (msg.code === 'already_awarded' || msg.code === 'not_ended') state.awardedPlayerId = null;
@@ -340,7 +348,7 @@ $('#login-form').addEventListener('submit', (ev) => {
   ev.preventDefault();
   state.hostCode = $('#host-code').value;
   sessionStorage.setItem(CODE_KEY, state.hostCode);
-  net.send({ type: 'hello', role: 'host', code: state.hostCode });
+  sendHello();
 });
 
 $('#start-btn').addEventListener('click', startRound);
@@ -465,17 +473,42 @@ dialog.addEventListener('click', (ev) => { if (ev.target === dialog) closeConfir
 // Quitter la régie la libère (le serveur retire le rôle animateur) ; la partie continue.
 // Le code mémorisé est oublié : il faudra le ressaisir pour rouvrir la régie.
 function logout(message) {
+  net.send({ type: 'logout' }); // hors ligne : la régie est libérée à la coupure du WebSocket
+  leaveRegie(message);
+}
+
+// Retour à l'écran de connexion en oubliant code et session : la page ne tentera plus
+// de rouvrir la régie d'elle-même (évite que deux appareils se la reprennent en boucle).
+function leaveRegie(message) {
   closeIdleWarning();
   if (qrDialog.open) qrDialog.close();
   closeConfirm();
-  net.send({ type: 'logout' }); // hors ligne : la régie est libérée à la coupure du WebSocket
   sessionStorage.removeItem(CODE_KEY);
+  sessionStorage.removeItem(SESSION_KEY);
   state.hostCode = '';
   state.role = null;
   $('#host-code').value = '';
   releaseScreen();
   showLogin(message, { info: true });
 }
+
+// Un autre appareil a pris la main (ou cette régie a été rouverte dans un autre onglet).
+net.on('hostReplaced', () => leaveRegie('Un autre animateur a pris la main sur un autre appareil.'));
+
+// « Prendre la main » : reprise forcée de la régie, après confirmation, avec le code saisi.
+$('#takeover-btn').addEventListener('click', () => {
+  const code = $('#host-code').value || state.hostCode;
+  askConfirm({
+    title: 'Prendre la main\u00a0?',
+    text: "La régie ouverte sur l'autre appareil sera déconnectée. La partie continue telle quelle (joueurs, scores, manche en cours).",
+    label: 'Prendre la main',
+    action: () => {
+      state.hostCode = code;
+      sessionStorage.setItem(CODE_KEY, code);
+      net.send({ type: 'hello', role: 'host', code, force: true });
+    },
+  });
+});
 
 $('#logout-btn').addEventListener('click', () => {
   logout('Tu es déconnecté : la régie est libre pour un autre animateur.');
@@ -558,6 +591,11 @@ qrDialog.addEventListener('click', (ev) => { if (ev.target === qrDialog) qrDialo
 if (state.hostCode) $('#host-code').value = state.hostCode;
 showLogin();
 
+function sendHello() {
+  const session = sessionStorage.getItem(SESSION_KEY) || undefined;
+  net.send({ type: 'hello', role: 'host', code: state.hostCode, session });
+}
+
 connectLoop(net, () => {
-  if (state.hostCode) net.send({ type: 'hello', role: 'host', code: state.hostCode });
+  if (state.hostCode) sendHello();
 });

@@ -200,7 +200,17 @@ that the place is freed and, if any, that the points are lost. Confirming sends
 - **WHEN** the host clicks « ✕ » on Léa's row then « Retirer le joueur »
 - **THEN** Léa disappears from the table and the player count drops by one
 
+### Requirement: Prendre la main
+
+When the login is refused with `host_taken`, the login screen SHALL explain that a régie is open
+on another device and show a « Prendre la main » button. It opens the confirmation modal
+(« Prendre la main ? », the other régie will be disconnected, the game continues); confirming
+sends `hello` with the typed code and `force: true`. On `hostReplaced` or `error/host_replaced`
+the page SHALL forget the stored code and session and show the login screen with « Un autre
+animateur a pris la main sur un autre appareil. », without trying to reopen the régie.
+
 ### Requirement: Indicateur de connexion et reconnexion auto
 
 The page SHALL display the WebSocket status (connecté / reconnexion…) and SHALL reconnect
-automatically with exponential backoff, re-sending `hello` with the host code.
+automatically with exponential backoff, re-sending `hello` with the host code and its régie
+`session`.

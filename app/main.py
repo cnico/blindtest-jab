@@ -10,6 +10,7 @@ import contextlib
 import io
 import json
 import os
+import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -47,6 +48,10 @@ class ConnectionManager:
     def __init__(self) -> None:
         self.connections: set[Connection] = set()
         self.host: Connection | None = None
+        # Session de la régie ouverte : rendue au client dans welcome, elle lui permet de
+        # reprendre sa place tout de suite après une coupure réseau (son ancienne connexion
+        # n'est peut-être pas encore détectée morte).
+        self.host_session: str | None = None
         self.lock = asyncio.Lock()
 
     def add(self, conn: Connection) -> None:
@@ -185,7 +190,7 @@ async def on_disconnect(conn: Connection) -> None:
         game.players[conn.player_id].online = False
         await manager.broadcast(game.lobby())
         snapshot().schedule(game)
-    elif conn.role == "host":
+    elif conn.role == "host" and manager.host is conn:
         manager.host = None
 
 
@@ -195,13 +200,30 @@ async def handle_hello(conn: Connection, msg: protocol.HelloMessage) -> None:
         if code is not None and msg.code != code:
             await manager.send_to(conn, protocol.error("bad_code", "Code animateur incorrect."))
             return
-        if manager.host is not None and manager.host is not conn:
-            err = protocol.error("host_taken", "Un animateur est déjà connecté.")
-            await manager.send_to(conn, err)
-            return
+        current = manager.host
+        same_session = msg.session is not None and msg.session == manager.host_session
+        if current is not None and current is not conn:
+            if not (same_session or msg.force):
+                if msg.session is not None:
+                    # Cette page a été régie, mais quelqu'un a pris la main depuis : elle ne
+                    # doit pas réessayer en boucle.
+                    err = protocol.error("host_replaced", "Un autre animateur a pris la main.")
+                else:
+                    err = protocol.error("host_taken", "Un animateur est déjà connecté.")
+                await manager.send_to(conn, err)
+                return
+            # Même session (reconnexion de la régie) ou « Prendre la main » : l'ancienne
+            # connexion perd le rôle et en est prévenue (sans effet si elle est déjà morte).
+            current.role = None
+            with contextlib.suppress(Exception):
+                await manager.send_to(current, protocol.host_replaced())
+        if not same_session:
+            manager.host_session = secrets.token_urlsafe(16)
         conn.role = "host"
         manager.host = conn
-        await manager.send_to(conn, protocol.welcome("host", game.state()))
+        welcome = protocol.welcome("host", game.state())
+        welcome["session"] = manager.host_session
+        await manager.send_to(conn, welcome)
         return
 
     # role == "player"
@@ -325,6 +347,7 @@ async def handle_host_message(conn: Connection, msg: object) -> None:
         conn.role = None
         if manager.host is conn:
             manager.host = None
+            manager.host_session = None
         await manager.send_to(conn, protocol.logged_out())
 
 

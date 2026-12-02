@@ -22,6 +22,8 @@ class HelloMessage(BaseModel):
     type: Literal["hello"]
     role: Literal["host", "player"]
     code: str | None = None  # host uniquement (HOST_CODE)
+    session: str | None = None  # host uniquement : session de régie reçue dans welcome
+    force: bool = False  # host uniquement : « Prendre la main » sur la régie déjà ouverte
     name: str | None = None  # player uniquement (ignoré si token reconnu)
     token: str | None = None  # player uniquement (reconnexion)
 
@@ -178,6 +180,10 @@ def game_reset() -> dict:
 
 def player_removed(player_id: str, name: str) -> dict:
     return {"type": "playerRemoved", "playerId": player_id, "name": name}
+
+
+def host_replaced() -> dict:
+    return {"type": "hostReplaced"}
 
 
 def logged_out() -> dict:
