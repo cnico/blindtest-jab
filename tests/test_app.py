@@ -780,3 +780,45 @@ def test_host_reconnects_at_once_with_its_session(client):
     w2 = ws2.receive_json()
     assert w2["type"] == "welcome" and w2["session"] == w1["session"]
     assert ws1.receive_json() == {"type": "hostReplaced"}
+
+
+def test_player_leaves_and_name_is_taken_over_with_score(client, host):
+    host.send_json({"type": "setExpectedPlayers", "count": 2})
+    drain_until(host, "lobby")
+    ws_lea, w_lea = join_player(client, "Léa")
+    join_player(client, "Bob")
+    host.send_json({"type": "adjustScore", "playerId": w_lea["id"], "delta": 1})
+    host.send_json({"type": "adjustScore", "playerId": w_lea["id"], "delta": 1})
+    drain_until(host, "scoreboard")
+    drain_until(host, "scoreboard")
+
+    ws_lea.send_json({"type": "leave"})
+    assert drain_until(ws_lea, "leftGame")[-1] == {"type": "leftGame"}
+    seen = drain_until(host, "scoreboard")  # lobby puis scoreboard diffusés après le départ
+    lobby = [m for m in seen if m["type"] == "lobby"][-1]
+    lea = next(p for p in lobby["players"] if p["id"] == w_lea["id"])
+    assert lea["left"] is True and lea["online"] is False and lea["score"] == 2
+    # La connexion n'est plus joueur : un buzz est ignoré, leave refusé.
+    ws_lea.send_json({"type": "leave"})
+    assert drain_until(ws_lea, "error")[-1]["code"] == "forbidden"
+    # Partie complète (2/2) : un nouveau nom est refusé...
+    assert join_player(client, "Zoé")[1]["code"] == "lobby_full"
+    # ... mais le nom libéré peut être repris (casse indifférente) avec le score de Léa.
+    _ws, back = join_player(client, "léa")
+    assert back["type"] == "welcome" and back["id"] == w_lea["id"]
+    assert back["token"] != w_lea["token"]
+    me = next(p for p in back["state"]["lobby"]["players"] if p["id"] == w_lea["id"])
+    assert me["score"] == 2 and me["online"] is True and me["left"] is False
+    # L'ancien token ne sert plus à rien.
+    assert w_lea["token"] not in main.game.by_token
+
+
+def test_offline_player_name_stays_taken(client):
+    ws, _ = join_player(client, "Léa")
+    ws.close()
+    assert join_player(client, "Léa")[1]["code"] == "name_taken"
+
+
+def test_leave_forbidden_for_host(client, host):
+    host.send_json({"type": "leave"})
+    assert drain_until(host, "error")[-1]["code"] == "forbidden"

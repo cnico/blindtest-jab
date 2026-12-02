@@ -37,6 +37,12 @@ class BuzzMessage(BaseModel):
     type: Literal["buzz"]
 
 
+class LeaveMessage(BaseModel):
+    """Le joueur quitte la partie (bouton « Quitter la partie »)."""
+
+    type: Literal["leave"]
+
+
 class SetExpectedPlayersMessage(BaseModel):
     type: Literal["setExpectedPlayers"]
     count: int = Field(strict=True)  # "8" ou 2.5 -> bad_message, pas de coercion
@@ -109,6 +115,7 @@ ClientMessage = RootModel[
         HelloMessage
         | PingMessage
         | BuzzMessage
+        | LeaveMessage
         | SetExpectedPlayersMessage
         | StartRoundMessage
         | EndRoundMessage
@@ -180,6 +187,10 @@ def game_reset() -> dict:
 
 def player_removed(player_id: str, name: str) -> dict:
     return {"type": "playerRemoved", "playerId": player_id, "name": name}
+
+
+def left_game() -> dict:
+    return {"type": "leftGame"}
 
 
 def host_replaced() -> dict:

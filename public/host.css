@@ -272,6 +272,15 @@ label {
 .scores .pos { width: 2rem; color: var(--muted); }
 .scores .player .dot { display: inline-block; margin-right: 0.5rem; vertical-align: middle; }
 .scores tr.offline .player { color: var(--muted); }
+.left-tag {
+  margin-left: 0.45rem;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  font-size: 0.72rem;
+  font-weight: 700;
+  vertical-align: middle;
+}
 .scores .adj { width: 1%; white-space: nowrap; text-align: right; padding-left: 0.75rem; }
 .btn-adj {
   min-width: 2.4rem;

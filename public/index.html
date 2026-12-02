@@ -62,6 +62,7 @@
     </div>
 
     <footer class="game-foot">
+      <button id="leave-btn" type="button" class="leave-btn">Quitter la partie</button>
       <span id="buzz-info" class="buzz-info tabular"></span>
       <span id="conn-status-game" class="conn conn-off">connexion…</span>
     </footer>
@@ -74,6 +75,17 @@
       <p class="point-flash-sub" id="point-flash-sub"></p>
     </div>
   </div>
+  <!-- Confirmation avant de quitter la partie -->
+  <dialog id="leave-dialog" class="leave-dialog" aria-labelledby="leave-title" aria-describedby="leave-text">
+    <h2 id="leave-title">Quitter la partie&nbsp;?</h2>
+    <p id="leave-text">Ton score est conservé&nbsp;: pour le retrouver, rejoins la partie avec le même nom.
+      D'ici là, quelqu'un d'autre peut reprendre ce nom (et ce score).</p>
+    <div class="leave-actions">
+      <button id="leave-no" type="button" class="leave-cancel" autofocus>Rester</button>
+      <button id="leave-yes" type="button" class="leave-confirm">Quitter</button>
+    </div>
+  </dialog>
+
   <div id="toast" class="toast" hidden></div>
   <script type="module" src="player.js"></script>
 </body>

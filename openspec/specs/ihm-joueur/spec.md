@@ -30,6 +30,15 @@ page SHALL delete the stored `token` and show the name form with the message « 
 retiré de la partie. Tu peux la rejoindre à nouveau s'il reste une place. ». When another
 player is removed, the page SHALL drop them from its scores and ranking.
 
+### Requirement: Quitter la partie
+
+The game screen SHALL show a « Quitter la partie » button in the footer, away from the buzzer.
+It opens a confirmation dialog (« Rester » / « Quitter ») explaining that the score is kept and
+found again by joining with the same name, and that someone else may take that name meanwhile.
+Confirming sends `leave`, deletes the stored token and shows the join form with the name
+prefilled and the message « Tu as quitté la partie. Rejoins-la avec le même nom pour retrouver
+ton score. ». Without connection, the page stays in the game and shows a toast.
+
 ### Requirement: Écran maintenu allumé
 
 Once the player has joined, the page SHALL ask the browser to keep the screen on (Screen Wake

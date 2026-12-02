@@ -223,7 +223,46 @@ body.player.is-ko { background: #1c0b10; }
   gap: 0.5rem;
   min-height: 1.8rem;
 }
-.buzz-info { color: var(--muted); font-size: 0.85rem; }
+.buzz-info { color: var(--muted); font-size: 0.85rem; flex: 1; text-align: center; min-width: 0; }
+.leave-btn {
+  flex: none;
+  padding: 0.45rem 0.75rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.leave-btn:active { background: var(--surface); }
+.join-msg.info {
+  background: rgba(185, 163, 207, 0.12);
+  border-color: rgba(185, 163, 207, 0.45);
+  color: var(--text);
+}
+
+.leave-dialog {
+  width: min(24rem, calc(100vw - 2rem));
+  padding: 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: center;
+}
+.leave-dialog::backdrop { background: rgba(10, 4, 16, 0.75); }
+.leave-dialog h2 { margin: 0 0 0.5rem; font-size: 1.3rem; }
+.leave-dialog p { margin: 0; color: var(--muted); line-height: 1.45; }
+.leave-actions { display: flex; gap: 0.6rem; margin-top: 1.25rem; }
+.leave-actions button {
+  flex: 1;
+  min-height: 3rem;
+  border-radius: 12px;
+  font-size: 1.05rem;
+  font-weight: 800;
+}
+.leave-cancel { background: var(--bg); border: 1px solid var(--border); color: var(--text); }
+.leave-confirm { background: var(--hot); color: #fff; }
 
 .point-flash {
   position: fixed;

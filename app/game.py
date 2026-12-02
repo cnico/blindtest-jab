@@ -29,12 +29,27 @@ class Player:
         self.token = token
         self.online = True
         self.score = 0
+        # A quitté la partie volontairement : sa place et son score sont gardés, et son nom
+        # peut être repris par quelqu'un qui rejoint avec ce nom (il retrouve alors le score).
+        self.left = False
 
     def to_lobby(self) -> dict:
-        return {"id": self.id, "name": self.name, "online": self.online, "score": self.score}
+        return {
+            "id": self.id,
+            "name": self.name,
+            "online": self.online,
+            "left": self.left,
+            "score": self.score,
+        }
 
     def to_snapshot(self) -> dict:
-        return {"id": self.id, "name": self.name, "token": self.token, "score": self.score}
+        return {
+            "id": self.id,
+            "name": self.name,
+            "token": self.token,
+            "score": self.score,
+            "left": self.left,
+        }
 
 
 class Game:
@@ -96,6 +111,14 @@ class Game:
         key = clean.casefold()
         for p in self.players.values():
             if p.name.casefold() == key:
+                if p.left:
+                    # Nom libéré par un joueur parti : on reprend sa place et son score (même
+                    # si la partie est complète, puisque la place est déjà la sienne).
+                    p.left = False
+                    p.online = True
+                    p.token = secrets.token_urlsafe(24)
+                    self.by_token[p.token] = p.id
+                    return p, True
                 raise GameError("name_taken", f"Le nom « {p.name} » est déjà pris.")
         # Places limitées au nombre attendu (0 = non défini, pas de limite). Les joueurs
         # hors ligne gardent leur place ; la reconnexion par token n'est jamais bloquée.
@@ -107,6 +130,18 @@ class Game:
         self.players[player.id] = player
         self.by_token[player.token] = player.id
         return player, False
+
+    def leave_player(self, player_id: str) -> Player:
+        """Le joueur quitte la partie : hors ligne, nom libéré, score et place conservés.
+
+        Son token est invalidé : seule une nouvelle inscription avec ce nom le fait revenir.
+        """
+        player = self.players[player_id]
+        self.by_token.pop(player.token, None)
+        player.token = secrets.token_urlsafe(24)  # jeton inconnu de tous
+        player.left = True
+        player.online = False
+        return player
 
     def remove_player(self, player_id: object) -> Player:
         """Retire un joueur de la partie (à tout moment) : sa place se libère.
@@ -385,6 +420,7 @@ class Game:
             p = Player(raw["name"], raw["token"])
             p.id = raw["id"]
             p.score = raw.get("score", 0)
+            p.left = bool(raw.get("left", False))
             p.online = False
             self.players[p.id] = p
             self.by_token[p.token] = p.id

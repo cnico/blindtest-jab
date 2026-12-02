@@ -61,7 +61,8 @@ resume, the KO players are recalled below the (cleared) buzz list.
 ### Requirement: Accès et configuration du lobby
 
 The page SHALL ask for the host code first, then display: a control to set the expected
-player count, and the live list of players (name, online/offline badge, score). The
+player count, and the live list of players (name, online/offline badge, « parti » tag for a
+player who left and whose name can be taken over, score). The
 expected-count input SHALL not go below the number of registered players and SHALL say so;
 when the game is full, the « Réglages de la partie » card SHALL show, under the expected-count
 control, a « partie complète » notice explaining that raising the count opens new places.

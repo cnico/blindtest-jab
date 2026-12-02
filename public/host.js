@@ -180,6 +180,7 @@ function renderPlayers() {
   const rows = frozenOrder ? sortByFrozenOrder(ranked) : ranked;
   frozenOrder = frozenOrder ? rows.map((s) => s.playerId) : null;
   const onlineById = new Map(players.map((p) => [p.id, p.online]));
+  const leftById = new Map(players.map((p) => [p.id, !!p.left]));
   const tb = $('#scores-body');
   tb.replaceChildren();
   $('#scores-empty').hidden = rows.length > 0;
@@ -191,6 +192,11 @@ function renderPlayers() {
     const name = el('td', 'player');
     name.append(el('span', `dot ${isOnline ? 'dot-on' : 'dot-off'}`), el('span', '', s.name));
     name.title = isOnline ? 'en ligne' : 'hors ligne';
+    if (leftById.get(s.playerId)) {
+      // Parti volontairement : quelqu'un qui rejoint avec ce nom reprend la place et le score.
+      name.append(el('span', 'left-tag', 'parti'));
+      name.title = 'a quitté la partie : le nom peut être repris (avec son score)';
+    }
     // Correction manuelle du score, possible à tout moment de la partie.
     const adj = el('td', 'adj');
     const minus = el('button', 'btn btn-adj', '−1');

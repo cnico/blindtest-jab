@@ -270,6 +270,22 @@ async def handle_message(conn: Connection, raw: str, received_at: int | None = N
                 if buzz is not None:
                     await manager.broadcast(buzz)
             return
+        if isinstance(msg, protocol.LeaveMessage):
+            if conn.role != "player" or conn.player_id not in game.players:
+                await manager.send_to(conn, protocol.error("forbidden", "Réservé aux joueurs."))
+                return
+            player_id = conn.player_id
+            game.leave_player(player_id)
+            # La connexion reste ouverte (la page revient au formulaire) mais n'est plus joueur.
+            for c in manager.connections:
+                if c.role == "player" and c.player_id == player_id:
+                    c.role = None
+                    c.player_id = None
+            await manager.send_to(conn, protocol.left_game())
+            await manager.broadcast(game.lobby())
+            await manager.broadcast(game.scoreboard())
+            snapshot().schedule(game)
+            return
         if msg.type in protocol.HOST_ONLY_TYPES:
             if conn.role != "host":
                 await manager.send_to(conn, protocol.error("forbidden", "Réservé à l'animateur."))

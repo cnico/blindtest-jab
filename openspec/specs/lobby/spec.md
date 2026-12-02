@@ -64,7 +64,8 @@ A name outside these bounds SHALL be rejected with `{type:"error", code:"bad_mes
 The system SHALL reject, with `{type:"error", code:"name_taken"}`, a new player whose name
 is already used by any registered player of the current game, **online or offline**. Names
 are compared after trimming and case-insensitively (« Léa » = « léa »). Only the holder of
-the player's token can come back under that name.
+the player's token can come back under that name, except for a player who **left** the game
+(see « Départ volontaire d'un joueur »), whose name anyone can take over.
 
 #### Scenario: Deux joueurs choisissent le même nom
 
@@ -75,6 +76,22 @@ the player's token can come back under that name.
 
 - **WHEN** "Léa" is offline and a new client sends `hello` without token with name "léa"
 - **THEN** the client receives `error/name_taken`; "Léa" keeps her place and score
+
+### Requirement: Départ volontaire d'un joueur
+
+The system SHALL let a player send `{type:"leave"}` (non-players receive `forbidden`). The
+player is marked `left` (lobby field `left: true`) and offline, keeps their place and score,
+their token is invalidated, the connection stays open without the player role, and the server
+answers `{type:"leftGame"}` then broadcasts `lobby` and `scoreboard`. A later `hello` with the
+same name (case-insensitive), from any device, SHALL take over that player: same id, name and
+score, a new token, no longer `left` — even when the game is full, since the place is already
+theirs. The `left` flag is saved in the snapshot.
+
+#### Scenario: Le nom repris retrouve le score
+
+- **WHEN** Léa (2 points) leaves a full game (2/2), Zoé is then refused with `lobby_full`, and
+  a client joins with the name « léa »
+- **THEN** that client is welcomed as Léa with 2 points and a new token
 
 ### Requirement: Nom figé pendant la partie
 

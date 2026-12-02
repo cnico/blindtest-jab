@@ -88,6 +88,7 @@ The system SHALL report all rejected actions as `{type:"error", code, message}` 
 `code` (`bad_message`, `bad_code`, `host_taken`, `name_taken`, `lobby_full`, `below_players`, `forbidden`,
 `round_in_progress`, `round_not_closed`, `not_active`, `not_paused`, `not_ended`, `already_awarded`, `already_ko`,
 `player_ko`, `score_min`, `removed`, `host_replaced`), without closing the
-connection. Host-only messages (`setExpectedPlayers`, `startRound`, `endRound`, `pauseRound`,
+connection. The player-only message `leave` sent by a non-player SHALL be rejected with
+`forbidden`. Host-only messages (`setExpectedPlayers`, `startRound`, `endRound`, `pauseRound`,
 `resumeRound`, `markKo`, `resetRound`, `adjustScore`,
 `award`, `resetScores`, `newGame`, `removePlayer`, `logout`) sent by a non-host client SHALL be rejected with `forbidden`.

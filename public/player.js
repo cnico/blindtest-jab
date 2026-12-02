@@ -19,12 +19,13 @@ const state = {
 
 // ----- écrans --------------------------------------------------------------
 
-function showJoin(message) {
+function showJoin(message, { info = false } = {}) {
   $('#join').hidden = false;
   $('#game').hidden = true;
   const el = $('#join-msg');
   el.textContent = message || '';
   el.hidden = !message;
+  el.classList.toggle('info', info);
   if (state.name) $('#player-name').value = state.name;
 }
 
@@ -197,7 +198,7 @@ net.on('error', (msg) => {
 
 // Sortie de la partie (nouvelle partie ou joueur retiré) : plus de reconnexion auto avec
 // l'ancien token, retour au formulaire d'inscription avec un message.
-function leaveGame(message) {
+function leaveGame(message, opts) {
   localStorage.removeItem(TOKEN_KEY);
   state.token = null;
   state.role = null;
@@ -205,12 +206,29 @@ function leaveGame(message) {
   Object.assign(state, createGameState(), { buzzed: false });
   document.body.className = 'player is-idle';
   $('#point-flash').hidden = true;
-  showJoin(message);
+  if (leaveDialog.open) leaveDialog.close();
+  showJoin(message, opts);
 }
 
 net.on('gameReset', () => leaveGame("L'animateur a lancé une nouvelle partie"));
 
 // ----- actions -------------------------------------------------------------
+
+// Quitter la partie : le serveur garde la place et le score, et libère le nom.
+const leaveDialog = $('#leave-dialog');
+$('#leave-btn').addEventListener('click', () => leaveDialog.showModal());
+$('#leave-no').addEventListener('click', () => leaveDialog.close());
+leaveDialog.addEventListener('click', (ev) => { if (ev.target === leaveDialog) leaveDialog.close(); });
+$('#leave-yes').addEventListener('click', () => {
+  if (!net.ws || net.ws.readyState !== WebSocket.OPEN) {
+    // Hors ligne, le serveur ne saurait pas que le nom est libéré : on reste dans la partie.
+    leaveDialog.close();
+    toast('Pas de connexion : réessaie dans un instant.');
+    return;
+  }
+  net.send({ type: 'leave' });
+  leaveGame('Tu as quitté la partie. Rejoins-la avec le même nom pour retrouver ton score.', { info: true });
+});
 
 $('#join-form').addEventListener('submit', (ev) => {
   ev.preventDefault();
@@ -236,6 +254,7 @@ function buzz(ev) {
 $('#buzzer').addEventListener('pointerdown', buzz);
 // Clavier (Espace / Entrée) : accessible et pratique sur ordinateur.
 document.addEventListener('keydown', (ev) => {
+  if (leaveDialog.open) return;
   if ((ev.code === 'Space' || ev.code === 'Enter') && !$('#game').hidden && !ev.repeat) buzz(ev);
 });
 
