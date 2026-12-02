@@ -2,8 +2,9 @@
 
 ## Purpose
 
-Héberger l'application sur Clever Cloud en mode application Python managée (sans Docker ni
-nginx) : l'app FastAPI sert les pages statiques et le WebSocket, Clever Cloud fournit HTTPS.
+Héberger l'application sur Clever Cloud en mode application Python managée, seul mode de
+déploiement du projet : l'app FastAPI sert les pages statiques et le WebSocket, Clever Cloud
+fournit HTTPS.
 
 ## Requirements
 

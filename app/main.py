@@ -1,7 +1,7 @@
-"""Backend FastAPI : endpoint WebSocket /ws, healthcheck GET /healthz, statique public/ (dev).
+"""Backend FastAPI : endpoint WebSocket /ws, healthcheck GET /healthz, statique public/.
 
-Config par variables d'environnement : PORT (défaut 3000, honoré par le CMD shell du
-Dockerfile) et HOST_CODE (code d'accès animateur ; non défini = accès ouvert, dev only).
+Config par variables d'environnement : HOST_CODE (code d'accès animateur ; non défini = accès
+ouvert, dev only) et SNAPSHOT_PATH (défaut data/state.json). Le port est celui passé à uvicorn.
 """
 
 import asyncio
@@ -105,8 +105,9 @@ async def heartbeat_loop() -> None:
     """Sweep toutes les 15 s.
 
     Le ping protocole WebSocket est envoyé par uvicorn (--ws-ping-interval 15, cf.
-    Dockerfile) : l'ASGI ne permet pas à l'app d'en émettre. Les clients envoient un ping
-    JSON toutes les 5 s (synchro horloge), ce qui rafraîchit last_seen.
+    CC_PYTHON_UV_RUN_COMMAND dans le README) : l'ASGI ne permet pas à l'app d'en émettre.
+    Les clients envoient un ping JSON toutes les 5 s (synchro horloge), ce qui rafraîchit
+    last_seen.
     """
     while True:
         await asyncio.sleep(HEARTBEAT_INTERVAL_S)
@@ -294,8 +295,7 @@ async def ws_endpoint(ws: WebSocket) -> None:
         await on_disconnect(conn)
 
 
-# En développement local, l'app sert aussi la full page statique public/ (en production,
-# c'est nginx qui la sert et ne proxifie que /ws vers ce conteneur).
+# L'app sert elle-même la full page statique public/, en local comme sur Clever Cloud.
 class RevalidatedStaticFiles(StaticFiles):
     """Statique avec `Cache-Control: no-cache` : le navigateur revalide chaque fichier (304 si
     inchangé) au lieu de garder une ancienne version de la page ou des scripts en cache."""

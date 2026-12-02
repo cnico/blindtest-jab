@@ -10,8 +10,8 @@ affiché en continu chez tous les participants.
 
 ## Contraintes
 
-- Déploiement sous forme de **conteneur Docker** sur un serveur simple type VPS OVH.
-- Frontend full page 100 % statique, servi sans étape de build (par nginx en production).
+- Déploiement sur **Clever Cloud en application Python managée**.
+- Frontend full page 100 % statique, servi sans étape de build par l'app FastAPI elle-même.
 - Backend **Python 3.13** (FastAPI + uvicorn), gestion des dépendances via **uv** (`uv.lock`).
 - Aucune base de données : état en mémoire dans le processus, snapshot JSON optionnel.
 - Temps réel garanti par une connexion WebSocket persistante (`wss://` en production).
@@ -20,15 +20,10 @@ affiché en continu chez tous les participants.
 ## Point d'architecture
 
 Un hébergement purement statique ne peut pas accepter de WebSocket. Le projet tourne donc
-sous forme de **deux conteneurs** orchestrés par `docker-compose.yml` :
-
-- `app` : image Python 3.13 (FastAPI/uvicorn) exposant le WebSocket `/ws` (et servant
-  `public/` en développement local) ; port 3000 **interne au réseau compose uniquement** ;
-- `nginx` : conteneur `nginx:alpine` publié sur 80/443, servant la full page statique
-  `public/` et proxyfiant `/ws` vers `app` avec les en-têtes WebSocket (`wss://`).
-
-En production, TLS est assuré par des certificats Let's Encrypt (certbot) montés en volume
-read-only dans le conteneur nginx. Aucune base de données n'est nécessaire.
+comme **un seul processus Python** (FastAPI/uvicorn) qui sert à la fois la full page statique
+`public/`, le WebSocket `/ws` et `/healthz`. Sur Clever Cloud (application Python managée,
+mode uv), il écoute sur `0.0.0.0:8080` derrière le proxy de Clever Cloud, qui fournit HTTPS et
+`wss://`. Une **seule instance** : l'état de la partie est en mémoire. Aucune base de données.
 
 ## Pile retenue
 
@@ -36,7 +31,7 @@ read-only dans le conteneur nginx. Aucune base de données n'est nécessaire.
   verrouillées via `uv` (`pyproject.toml` + `uv.lock`). Aucune BDD.
 - Frontend : HTML + CSS + modules ES vanilla, zéro dépendance, zéro build.
 - Dev : devcontainer Python 3.13 fourni (`.devcontainer`), `ruff` (lint/format), `pytest`.
-- Infra : Docker + docker compose, nginx:alpine, certbot (Let's Encrypt), pare-feu ufw.
+- Infra : Clever Cloud, application Python managée (uv), instance unique, FS Bucket optionnel.
 
 ## Environnement de développement
 
@@ -52,17 +47,13 @@ Commandes usuelles : `uv sync` (installe deps + dev), `uv run uvicorn app.main:a
 blindtest-app/
 ├── pyproject.toml                # deps : fastapi, uvicorn[standard] ; groupes dev : ruff, pytest
 ├── uv.lock                       # lock reproductible (uv lock)
-├── Dockerfile                    # image python:3.13-slim multi-stage (uv), user non-root, HEALTHCHECK
-├── docker-compose.yml            # services app + nginx (déploiement conteneurisé)
-├── .env.example                  # HOST_CODE (copier en .env)
-├── .dockerignore
 ├── app/                          # backend Python
 │   ├── __init__.py
-│   ├── main.py                   # FastAPI : statique public/ (dev) + route WebSocket /ws + /healthz
+│   ├── main.py                   # FastAPI : statique public/ + route WebSocket /ws + /healthz
 │   ├── game.py                   # machine à états des phases : idle -> active -> ended -> (idle | active)
 │   ├── protocol.py               # modèles/validation des messages JSON (pydantic)
 │   └── snapshot.py               # persistance optionnelle data/state.json (sans BDD)
-├── public/                       # 100 % statique, aucun build (servi par nginx en prod)
+├── public/                       # 100 % statique, aucun build (servi par l'app)
 │   ├── index.html                # page joueur (racine /) : inscription + buzzer plein écran
 │   ├── player.js / player.css    # logique et style joueur (mobile d'abord)
 │   ├── animateur/index.html      # page régie animateur (/animateur/), protégée par HOST_CODE
@@ -72,10 +63,7 @@ blindtest-app/
 │   ├── logo-jab.png              # logo JAB 256 px (disque, fond transparent), dérivé de JAB_logo_r1.jpg
 │   ├── favicon.ico / favicon-32.png / apple-touch-icon.png   # icônes dérivées du logo
 │   └── JAB_logo_r1.jpg           # logo source (non référencé par les pages)
-├── data/                         # snapshot JSON optionnel, monté en volume dans le conteneur (.gitignore)
-├── certs/                        # certificats Let's Encrypt montés dans nginx (.gitignore)
-├── deploy/
-│   └── nginx.conf                # conf du conteneur nginx (statique + proxy wss -> app:3000)
+├── data/                         # snapshot JSON optionnel (FS Bucket sur Clever Cloud, .gitignore)
 ├── openspec/                     # spécifications (ce dossier)
 │   ├── project.md
 │   └── specs/<capabilite>/spec.md
